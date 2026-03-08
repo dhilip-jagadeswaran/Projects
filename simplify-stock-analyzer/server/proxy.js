@@ -15,9 +15,14 @@ import cors from 'cors';
 import { spawn } from 'child_process';
 import { createInterface } from 'readline';
 import { randomUUID } from 'crypto';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 const app = express();
-const PORT = 3001;
+const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json());
 
@@ -2277,6 +2282,14 @@ app.get('/api/news', async (req, res) => {
     } catch (e) {
         return res.json({ success: false, data: [], source: null, error: e.message });
     }
+});
+
+// ─── Serve Vite build (production) ────────────────────────────────────────────
+const distPath = path.join(__dirname, '..', 'dist');
+app.use(express.static(distPath));
+app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next();
+    res.sendFile(path.join(distPath, 'index.html'));
 });
 
 // ─── Start ────────────────────────────────────────────────────────────────────
