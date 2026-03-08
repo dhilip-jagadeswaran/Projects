@@ -2287,7 +2287,7 @@ app.get('/api/news', async (req, res) => {
 // ─── Serve Vite build (production) ────────────────────────────────────────────
 const distPath = path.join(__dirname, '..', 'dist');
 app.use(express.static(distPath));
-app.get('*', (req, res, next) => {
+app.get('{*path}', (req, res, next) => {
     if (req.path.startsWith('/api/')) return next();
     res.sendFile(path.join(distPath, 'index.html'));
 });
