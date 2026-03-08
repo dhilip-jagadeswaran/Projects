@@ -325,7 +325,12 @@ function startMcp() {
     mcpProcess.stderr.on('data', (d) => {
         const txt = d.toString();
         const match = txt.match(/https?:\/\/[^\s"]+/g);
-        if (match) { authUrl = match[match.length - 1]; console.log('\n🔐 LOGIN:', authUrl, '\n'); }
+        if (match) {
+            authUrl = match[match.length - 1];
+            console.log('\n🔐 LOGIN:', authUrl);
+            console.log('\n📋 After Groww login, browser will go to localhost:52155 (will fail).');
+            console.log('   Replace "http://localhost:52155" with your Render URL and press Enter.\n');
+        }
     });
     mcpProcess.on('exit', () => {
         initialized = false; mcpProcess = null;
@@ -552,6 +557,21 @@ app.get('/api/batch-quotes', async (req, res) => {
 // Health
 app.get('/api/health', (req, res) =>
     res.json({ status: initialized ? 'ready' : 'initializing', authUrl }));
+
+// ─── Groww MCP OAuth callback proxy ──────────────────────────────────────────
+// mcp-remote listens on localhost:52155 for OAuth callback.
+// On Render, the browser can't reach localhost, so we proxy the callback.
+// After Groww auth, replace "http://localhost:52155" with your Render URL.
+app.get('/oauth/callback', async (req, res) => {
+    const qs = new URLSearchParams(req.query).toString();
+    try {
+        const resp = await fetch(`http://localhost:52155/oauth/callback?${qs}`);
+        const text = await resp.text();
+        res.status(resp.status).type('text/html').send(text);
+    } catch (e) {
+        res.status(502).send('MCP OAuth callback proxy failed: ' + e.message);
+    }
+});
 
 // ─── NSE India API (cookie-based session) ─────────────────────────────────────
 // NSE requires a valid browser-like session (cookies) before API calls work.
