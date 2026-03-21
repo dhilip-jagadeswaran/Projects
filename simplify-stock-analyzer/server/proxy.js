@@ -17,6 +17,8 @@ import { createInterface } from 'readline';
 import { randomUUID } from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { readFileSync, writeFileSync, existsSync } from 'fs';
+import { OAuth2Client } from 'google-auth-library';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -25,6 +27,15 @@ const app = express();
 const PORT = process.env.PORT || 3001;
 app.use(cors());
 app.use(express.json());
+
+// ─── Google OAuth Config (loaded from .env via --env-file) ───────────────────
+const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID;
+const GOOGLE_CLIENT_SECRET = process.env.GOOGLE_CLIENT_SECRET;
+const oauthClient = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
+
+if (!GOOGLE_CLIENT_ID) {
+    console.warn('⚠️  GOOGLE_CLIENT_ID not set — /api/auth/verify will be unavailable');
+}
 
 // ─── Multi-layer Cache (TTL + stale-while-revalidate + versioning + stats) ───
 const _cache = new Map();
@@ -73,6 +84,192 @@ function cacheGetMeta(key) {
     if (!entry) return null;
     return { ver: entry.ver, createdAt: entry.createdAt, expiry: entry.expiry, ttl: entry.ttl, accessCount: entry.accessCount, stale: Date.now() > entry.expiry };
 }
+
+// ─── Smart TTL (market-hours-aware) ──────────────────────────────────────────
+// Indian market hours: 9:15 AM – 3:30 PM IST (UTC+5:30), Mon–Fri
+// Pre-market: 9:00 AM – 9:15 AM IST
+// After hours: data is stale, extend TTLs aggressively to save API calls
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+function getISTTime() {
+    const now = new Date();
+    const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
+    const istDate = new Date(utcMs + IST_OFFSET_MS);
+    return {
+        hours: istDate.getHours(),
+        minutes: istDate.getMinutes(),
+        day: istDate.getDay(), // 0=Sun, 6=Sat
+        totalMinutes: istDate.getHours() * 60 + istDate.getMinutes(),
+    };
+}
+
+// NSE holidays 2026 (known dates — update annually)
+const NSE_HOLIDAYS_2026 = new Set([
+    '2026-01-26', '2026-03-10', '2026-03-17', '2026-03-30', '2026-03-31',
+    '2026-04-03', '2026-04-14', '2026-05-01', '2026-06-25', '2026-07-07',
+    '2026-08-15', '2026-08-17', '2026-10-02', '2026-10-20', '2026-10-21',
+    '2026-10-23', '2026-11-04', '2026-11-09', '2026-12-25',
+]);
+
+function isMarketHoliday() {
+    const now = new Date();
+    const utcMs = now.getTime() + now.getTimezoneOffset() * 60000;
+    const ist = new Date(utcMs + IST_OFFSET_MS);
+    const dateStr = ist.toISOString().slice(0, 10);
+    return NSE_HOLIDAYS_2026.has(dateStr);
+}
+
+/**
+ * getSmartTTL(baseTTL) — Returns an adjusted TTL based on market hours.
+ *
+ * During market hours (9:00–15:45 IST, Mon–Fri, non-holiday): returns baseTTL as-is.
+ * Pre-market (7:00–9:00 IST): 2× baseTTL (some pre-open data changes, but slowly).
+ * Post-market buffer (15:30–16:30 IST): 3× baseTTL (closing auction, final prints).
+ * Evening (16:30–23:59 IST): 10× baseTTL (data frozen until next day).
+ * Night/early morning (00:00–7:00 IST): 10× baseTTL.
+ * Weekends & holidays: 6 hours (data won't change).
+ *
+ * @param {number} baseTTL — TTL in ms during market hours (e.g. 60000 = 60s)
+ * @returns {number} — Adjusted TTL in ms
+ */
+function getSmartTTL(baseTTL) {
+    const { totalMinutes, day } = getISTTime();
+
+    // Weekends (Sat=6, Sun=0) or holidays → 6 hours
+    if (day === 0 || day === 6 || isMarketHoliday()) {
+        return Math.max(baseTTL, 6 * 60 * 60 * 1000);
+    }
+
+    const MARKET_OPEN   = 9 * 60;          // 9:00 AM
+    const MARKET_PRE    = 9 * 60 + 15;     // 9:15 AM
+    const MARKET_CLOSE  = 15 * 60 + 30;    // 3:30 PM
+    const POST_BUFFER   = 16 * 60 + 30;    // 4:30 PM (closing auction window)
+    const EARLY_MORNING = 7 * 60;          // 7:00 AM
+
+    // Night / early morning (midnight–7 AM): 10× or min 30 min
+    if (totalMinutes < EARLY_MORNING) {
+        return Math.max(baseTTL * 10, 30 * 60 * 1000);
+    }
+
+    // Pre-market (7:00–9:00 IST): 2× (some pre-open data flows in)
+    if (totalMinutes >= EARLY_MORNING && totalMinutes < MARKET_OPEN) {
+        return baseTTL * 2;
+    }
+
+    // Pre-open session (9:00–9:15 IST): 1× (pre-open data changes rapidly)
+    if (totalMinutes >= MARKET_OPEN && totalMinutes < MARKET_PRE) {
+        return baseTTL;
+    }
+
+    // Market hours (9:15–15:30 IST): base TTL
+    if (totalMinutes >= MARKET_PRE && totalMinutes <= MARKET_CLOSE) {
+        return baseTTL;
+    }
+
+    // Post-market buffer (15:30–16:30 IST): 3× (closing auction, final prints settle)
+    if (totalMinutes > MARKET_CLOSE && totalMinutes <= POST_BUFFER) {
+        return baseTTL * 3;
+    }
+
+    // Evening (16:30–midnight): 10× or min 30 min
+    return Math.max(baseTTL * 10, 30 * 60 * 1000);
+}
+
+// ─── Request Coalescing (dedup in-flight requests) ───────────────────────────
+// If the same cache key is already being fetched, new callers await the same
+// Promise instead of firing duplicate API calls.
+const _inflight = new Map(); // key → Promise
+
+/**
+ * coalescedFetch(key, fetchFn) — Deduplicates concurrent requests for the same key.
+ * If a request for `key` is already in-flight, returns the existing Promise.
+ * Otherwise, starts a new fetch and shares the result with all concurrent callers.
+ *
+ * @param {string} key — Cache key (used for dedup grouping)
+ * @param {() => Promise<T>} fetchFn — The actual fetch function
+ * @returns {Promise<T>}
+ */
+function coalescedFetch(key, fetchFn) {
+    if (_inflight.has(key)) {
+        return _inflight.get(key);
+    }
+    const promise = fetchFn().finally(() => {
+        _inflight.delete(key);
+    });
+    _inflight.set(key, promise);
+    return promise;
+}
+
+// ─── File-based Cache Persistence ────────────────────────────────────────────
+// Saves non-expired cache entries to disk on shutdown, restores on startup
+// to avoid cold-start API hammering after restarts.
+const CACHE_SNAPSHOT_PATH = path.join(__dirname, '.cache-snapshot.json');
+let _snapshotRestoredCount = 0;
+let _snapshotRestoredAt = null;
+
+/**
+ * saveCacheSnapshot() — Serializes non-expired cache entries to disk.
+ * Called on SIGTERM/SIGINT for graceful shutdown.
+ */
+function saveCacheSnapshot() {
+    try {
+        const now = Date.now();
+        const entries = [];
+        for (const [key, entry] of _cache.entries()) {
+            // Only persist entries that haven't fully expired (within stale-while-revalidate window)
+            if (now < entry.expiry + (entry.ttl || 60000) * 4) {
+                entries.push({ key, data: entry.data, expiry: entry.expiry, ttl: entry.ttl, ver: entry.ver, createdAt: entry.createdAt });
+            }
+        }
+        writeFileSync(CACHE_SNAPSHOT_PATH, JSON.stringify({ savedAt: now, count: entries.length, entries }), 'utf-8');
+        console.log(`💾 Cache snapshot saved: ${entries.length} entries → ${CACHE_SNAPSHOT_PATH}`);
+    } catch (e) {
+        console.error(`⚠️  Cache snapshot save failed: ${e.message}`);
+    }
+}
+
+/**
+ * restoreCacheSnapshot() — Restores cache entries from disk if snapshot exists
+ * and entries are still within their TTL or stale-while-revalidate window.
+ */
+function restoreCacheSnapshot() {
+    try {
+        if (!existsSync(CACHE_SNAPSHOT_PATH)) return;
+        const raw = readFileSync(CACHE_SNAPSHOT_PATH, 'utf-8');
+        const snapshot = JSON.parse(raw);
+        const now = Date.now();
+        let restored = 0;
+        for (const entry of (snapshot.entries || [])) {
+            // Restore if still within stale-while-revalidate window (expiry + 4× TTL)
+            if (now < entry.expiry + (entry.ttl || 60000) * 4) {
+                _cache.set(entry.key, {
+                    data: entry.data,
+                    expiry: entry.expiry,
+                    ttl: entry.ttl,
+                    ver: entry.ver || 0,
+                    createdAt: entry.createdAt || now,
+                    accessCount: 0,
+                    lastAccess: now,
+                });
+                restored++;
+            }
+        }
+        _snapshotRestoredCount = restored;
+        _snapshotRestoredAt = new Date().toISOString();
+        console.log(`📂 Cache snapshot restored: ${restored}/${snapshot.count || 0} entries from ${CACHE_SNAPSHOT_PATH} (saved ${Math.round((now - snapshot.savedAt) / 1000)}s ago)`);
+    } catch (e) {
+        console.warn(`⚠️  Cache snapshot restore failed: ${e.message}`);
+    }
+}
+
+// Graceful shutdown: save cache snapshot before exiting
+function gracefulShutdown(signal) {
+    console.log(`\n🛑 ${signal} received — saving cache snapshot…`);
+    saveCacheSnapshot();
+    process.exit(0);
+}
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 // ─── Circuit Breaker (per external API provider) ─────────────────────────────
 class CircuitBreaker {
@@ -209,7 +406,7 @@ function startBackgroundRefresh() {
                     deliveryVolume: trade.deliveryQuantity ?? 0,
                     deliveryPct: trade.deliveryToTradedQuantity ?? 0,
                 };
-                cacheSet(ck, quote, 60000);
+                cacheSet(ck, quote, getSmartTTL(60000));
             } catch (e) {
                 console.log(`[BgRefresh] Failed ${sym}: ${e.message}`);
             }
@@ -225,8 +422,21 @@ app.get('/api/cache-stats', (_req, res) => {
     const hitRate = (_cacheStats.hits + _cacheStats.staleHits + _cacheStats.misses) > 0
         ? ((_cacheStats.hits + _cacheStats.staleHits) / (_cacheStats.hits + _cacheStats.staleHits + _cacheStats.misses) * 100).toFixed(1)
         : '0.0';
+    const ist = getISTTime();
     res.json({
         cache: { size: _cache.size, version: _cacheVersion, hitRate: `${hitRate}%`, ..._cacheStats },
+        smartTTL: {
+            sample60s: getSmartTTL(60000),
+            currentIST: `${String(ist.hours).padStart(2, '0')}:${String(ist.minutes).padStart(2, '0')}`,
+            dayOfWeek: ist.day,
+            isHoliday: isMarketHoliday(),
+        },
+        coalescing: { inflightKeys: _inflight.size },
+        persistence: {
+            snapshotPath: CACHE_SNAPSHOT_PATH,
+            restoredCount: _snapshotRestoredCount,
+            restoredAt: _snapshotRestoredAt,
+        },
         circuitBreakers: { nse: nseBreaker.status(), yahoo: yahooBreaker.status(), bse: bseBreaker.status() },
         rateLimiters: { nse: nseLimiter.status(), yahoo: yahooLimiter.status(), bse: bseLimiter.status() },
         hotSymbols: getHotSymbols(10),
@@ -264,7 +474,7 @@ async function fetchBseIndex(indexCode) {
             });
             if (!resp.ok) throw new Error(`BSE HTTP ${resp.status}`);
             const data = await resp.json();
-            cacheSet(cacheKey, data, 60000);
+            cacheSet(cacheKey, data, getSmartTTL(60000));
             console.log(`[BSE] Got data for code ${indexCode}: value=${data.currentvalue}`);
             return data;
         },
@@ -528,7 +738,7 @@ app.get('/api/batch-quotes', async (req, res) => {
                         changePct: p.pChange ?? 0,
                         volume: trade.totalTradedVolume ?? 0,
                     };
-                    cacheSet(`nse_quote_${sym}`, quote, 60000);
+                    cacheSet(`nse_quote_${sym}`, quote, getSmartTTL(60000));
                     results[sym] = quote;
                 } catch (e) {
                     // Stale fallback
@@ -705,7 +915,7 @@ app.get('/api/nse/etf', async (req, res) => {
             volume: parseInt(src.qty ?? 0) || null,
             tradeValue: parseFloat(src.trdVal ?? 0) || null,
         };
-        cacheSet(etfCacheKey, result, 300000); // 5-min cache for ETF info
+        cacheSet(etfCacheKey, result, getSmartTTL(300000)); // 5-min base, smart-extended after hours
         res.json({ success: true, data: result });
     } catch (e) {
         const stale = cacheGetStale(`nse_etf_${(req.query.symbol || '').toUpperCase().trim()}`);
@@ -748,7 +958,7 @@ app.get('/api/nse/quote', async (req, res) => {
             deliveryVolume: trade.deliveryQuantity ?? 0,
             deliveryPct: trade.deliveryToTradedQuantity ?? 0,
         };
-        cacheSet(ck, quote, 60000);
+        cacheSet(ck, quote, getSmartTTL(60000));
         res.json({ success: true, data: quote, raw: data });
     } catch (e) {
         const stale = cacheGetStale(`nse_quote_${(req.query.symbol || '').toUpperCase().trim()}`);
@@ -813,7 +1023,7 @@ app.get('/api/nse/index-info', async (req, res) => {
                     source:        'BSE',
                 };
                 console.log(`[index-info] BSE result: ${info.indexName} = ${info.last} (${info.changePct}%)`);
-                cacheSet(infoCacheKey, info, 300000);
+                cacheSet(infoCacheKey, info, getSmartTTL(300000));
                 return res.json({ success: true, data: info });
             } catch (bseErr) {
                 console.log(`[index-info] BSE API failed: ${bseErr.message}, falling back to Yahoo...`);
@@ -988,7 +1198,7 @@ app.get('/api/nse/index-info', async (req, res) => {
         };
 
         console.log(`[index-info] Result: PE=${info.pe} PB=${info.pb} DY=${info.divYield} ADV=${info.advances} DEC=${info.declines}`);
-        cacheSet(infoCacheKey, info, 300000);
+        cacheSet(infoCacheKey, info, getSmartTTL(300000));
         res.json({ success: true, data: info });
     } catch (e) {
         console.log(`⚠️ NSE index-info failed for ${req.query.symbol}: ${e.message}`);
@@ -1064,7 +1274,7 @@ app.get('/api/nse/index-constituents', async (req, res) => {
             }));
 
         console.log(`[index-constituents] Found ${constituents.length} stocks for ${indexName}`);
-        cacheSet(`idx_const_${rawSymbol}`, constituents, 300000);
+        cacheSet(`idx_const_${rawSymbol}`, constituents, getSmartTTL(300000));
         res.json({ success: true, data: constituents, indexName });
     } catch (e) {
         console.log(`⚠️ index-constituents failed: ${e.message}`);
@@ -1128,7 +1338,7 @@ app.get('/api/nse/trade-info', async (req, res) => {
             varMargin: data?.securityInfo?.var || null,
             applicableMargin: data?.securityInfo?.applicableMargin || null,
         };
-        cacheSet(`nse_trade_${symbol}`, result, 120000);
+        cacheSet(`nse_trade_${symbol}`, result, getSmartTTL(120000));
         res.json({ success: true, data: result });
     } catch (e) {
         const stale = cacheGetStale(`nse_trade_${(req.query.symbol || '').toUpperCase().trim()}`);
@@ -1170,7 +1380,7 @@ app.get('/api/nse/corporate-info', async (req, res) => {
             })),
             shareholdingPatterns: (data?.shareholding_patterns || []).slice(0, 3),
         };
-        cacheSet(`nse_corp_${symbol}`, result, 600000);
+        cacheSet(`nse_corp_${symbol}`, result, getSmartTTL(600000));
         res.json({ success: true, data: result });
     } catch (e) {
         const stale = cacheGetStale(`nse_corp_${(req.query.symbol || '').toUpperCase().trim()}`);
@@ -1182,8 +1392,11 @@ app.get('/api/nse/corporate-info', async (req, res) => {
 /** GET /api/nse/market-status
  *  Returns market open/close status, Gift Nifty, indicative Nifty */
 app.get('/api/nse/market-status', async (req, res) => {
+    const ck = 'nse_market_status';
     try {
-        const data = await nseGet('/api/marketStatus');
+        const cached = cacheGet(ck);
+        if (cached) return sendCachedJson(res, cached, ck, { source: 'nse' });
+        const data = await coalescedFetch(ck, () => nseGet('/api/marketStatus'));
         // Shape: { marketState: [{market, marketStatus, tradeDate, index, ...}], ...}
         const states = data?.marketState || [];
         const capitalMarket = states.find(s => s.market === 'Capital Market') || states[0] || {};
@@ -1205,8 +1418,13 @@ app.get('/api/nse/market-status', async (req, res) => {
                 percentChange: s.percentChange || '',
             })),
         };
+        cacheSet(ck, result, getSmartTTL(60000));
         res.json({ success: true, data: result });
-    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+    } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return sendCachedJson(res, stale, ck, { stale: true, source: 'nse' });
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 /** GET /api/nse/market-turnover
@@ -1221,15 +1439,16 @@ app.get('/api/nse/market-turnover', async (req, res) => {
 /** GET /api/nse/option-chain?symbol=NIFTY&type=index
  *  Returns NSE option chain data with strike-wise OI for indices or equities */
 app.get('/api/nse/option-chain', async (req, res) => {
+    const symbol = (req.query.symbol || 'NIFTY').toUpperCase().trim();
+    const type = (req.query.type || 'index').toLowerCase();
+    const ck = `nse_optchain_${symbol}_${type}`;
     try {
-        const symbol = (req.query.symbol || 'NIFTY').toUpperCase().trim();
-        const type = (req.query.type || 'index').toLowerCase();
-        let data;
-        if (type === 'equity') {
-            data = await nseGet(`/api/option-chain-equities?symbol=${encodeURIComponent(symbol)}`);
-        } else {
-            data = await nseGet(`/api/option-chain-indices?symbol=${encodeURIComponent(symbol)}`);
-        }
+        const cached = cacheGet(ck);
+        if (cached) return sendCachedJson(res, cached, ck, { source: 'nse' });
+        const nsePath = type === 'equity'
+            ? `/api/option-chain-equities?symbol=${encodeURIComponent(symbol)}`
+            : `/api/option-chain-indices?symbol=${encodeURIComponent(symbol)}`;
+        const data = await coalescedFetch(ck, () => nseGet(nsePath));
         const records = data?.records || {};
         const filtered = data?.filtered || {};
         // Compute aggregate PCR from filtered data
@@ -1279,15 +1498,23 @@ app.get('/api/nse/option-chain', async (req, res) => {
                 } : null,
             })),
         };
+        cacheSet(ck, result, getSmartTTL(15000));
         res.json({ success: true, data: result });
-    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+    } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return sendCachedJson(res, stale, ck, { stale: true, source: 'nse' });
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 /** GET /api/nse/pre-open
  *  Returns pre-market data for all stocks */
 app.get('/api/nse/pre-open', async (req, res) => {
+    const ck = 'nse_preopen';
     try {
-        const data = await nseGet('/api/market-data-pre-open?key=ALL');
+        const cached = cacheGet(ck);
+        if (cached) return sendCachedJson(res, cached, ck, { source: 'nse' });
+        const data = await coalescedFetch(ck, () => nseGet('/api/market-data-pre-open?key=ALL'));
         const items = (data?.data || []).map(item => {
             const meta = item.metadata || {};
             const detail = item.detail?.preOpenMarket || {};
@@ -1305,17 +1532,25 @@ app.get('/api/nse/pre-open', async (req, res) => {
         }).filter(i => i.symbol);
         // Sort by absolute % change to find biggest movers
         items.sort((a, b) => Math.abs(b.pChange) - Math.abs(a.pChange));
+        cacheSet(ck, items, getSmartTTL(30000));
         res.json({ success: true, data: items });
-    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+    } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return sendCachedJson(res, stale, ck, { stale: true, source: 'nse' });
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 /** GET /api/nse/gainers-losers?index=NIFTY 50
  *  Returns top gainers and losers from an index */
 app.get('/api/nse/gainers-losers', async (req, res) => {
+    const rawSymbol = (req.query.index || 'NIFTY 50').toUpperCase().trim();
+    const indexName = INDEX_NAME_MAP[rawSymbol] || rawSymbol;
+    const ck = `nse_gainloss_${indexName.replace(/\s+/g, '_')}`;
     try {
-        const rawSymbol = (req.query.index || 'NIFTY 50').toUpperCase().trim();
-        const indexName = INDEX_NAME_MAP[rawSymbol] || rawSymbol;
-        const data = await nseGet(`/api/equity-stockIndices?index=${encodeURIComponent(indexName)}`);
+        const cached = cacheGet(ck);
+        if (cached) return sendCachedJson(res, cached, ck, { source: 'nse' });
+        const data = await coalescedFetch(ck, () => nseGet(`/api/equity-stockIndices?index=${encodeURIComponent(indexName)}`));
         const stocks = (data?.data || []).filter(s => s.symbol && s.symbol !== indexName);
         const sorted = [...stocks].sort((a, b) => (b.pChange || 0) - (a.pChange || 0));
         const gainers = sorted.filter(s => s.pChange > 0).slice(0, 10).map(s => ({
@@ -1326,8 +1561,14 @@ app.get('/api/nse/gainers-losers', async (req, res) => {
             symbol: s.symbol, name: s.meta?.companyName || s.symbol,
             ltp: s.lastPrice, change: s.pChange, volume: s.totalTradedVolume,
         }));
-        res.json({ success: true, data: { gainers, losers, indexName } });
-    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+        const result = { gainers, losers, indexName };
+        cacheSet(ck, result, getSmartTTL(30000));
+        res.json({ success: true, data: result });
+    } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return sendCachedJson(res, stale, ck, { stale: true, source: 'nse' });
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 // Warm up NSE cookies on startup
@@ -1596,8 +1837,8 @@ app.get('/api/inav', async (req, res) => {
             } catch (_) { /* ignore */ }
         }
 
-        // Cache result (even null) for 30s
-        cacheSet(cacheKey, inav, 30000);
+        // Cache result (even null) for 30s base, smart-extended after hours
+        cacheSet(cacheKey, inav, getSmartTTL(30000));
         res.json({ success: true, symbol: upper, inav });
     } catch (e) {
         console.error("[iNAV] fetch error:", e.message);
@@ -1812,7 +2053,7 @@ app.get('/api/etf-technicals', async (req, res) => {
                 bb_lower: +bbLower.toFixed(2),
             },
         };
-        cacheSet(techCk, respPayload, 300000); // 5-min cache
+        cacheSet(techCk, respPayload, getSmartTTL(300000)); // 5-min base, smart-extended after hours
         res.json(respPayload);
     } catch (e) {
         const stale = cacheGetStale(`yahoo_tech_${(req.query.symbol || '').toUpperCase()}_${(req.query.exchange || 'NSE').toUpperCase()}_${parseInt(req.query.days || '90')}`);
@@ -2152,9 +2393,23 @@ app.get('/api/fno/oi', async (req, res) => {
 // ── IPO ────────────────────────────────────────────────────────────────────
 
 app.get('/api/ipo', async (req, res) => {
-    // fetch_ipo_listings
+    // fetch_ipo_listings — cached (IPO data changes infrequently)
     const { view = 'all' } = req.query;
-    await proxy(res, 'fetch_ipo_listings', { view });
+    const ck = `ipo_listings_${view}`;
+    const cached = cacheGet(ck);
+    if (cached) return sendCachedJson(res, cached, ck, { source: 'groww-mcp' });
+    try {
+        const result = await coalescedFetch(ck, async () => {
+            const raw = await callTool('fetch_ipo_listings', { view });
+            return parseResult(raw);
+        });
+        cacheSet(ck, result, getSmartTTL(900000));
+        res.json({ success: true, data: result });
+    } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return sendCachedJson(res, stale, ck, { stale: true, source: 'groww-mcp' });
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 app.get('/api/ipo/details', async (req, res) => {
@@ -2264,6 +2519,10 @@ app.get('/api/news', async (req, res) => {
     const limit = Math.min(parseInt(req.query.limit) || 8, 15);
     if (!symbol) return res.status(400).json({ success: false, error: 'symbol required' });
 
+    const ck = `news_${symbol}`;
+    const cached = cacheGet(ck);
+    if (cached) return sendCachedJson(res, cached, ck, { source: 'google-news' });
+
     const fetchGNews = async (daysBack) => {
         const after = new Date(Date.now() - daysBack * 864e5).toISOString().slice(0, 10);
         const q = encodeURIComponent(`"${name}" OR "${symbol}" NSE India after:${after}`);
@@ -2276,11 +2535,48 @@ app.get('/api/news', async (req, res) => {
     };
 
     try {
-        let items = await fetchGNews(30);
-        if (items.length < 3) items = await fetchGNews(90);
+        const items = await coalescedFetch(ck, async () => {
+            let results = await fetchGNews(30);
+            if (results.length < 3) results = await fetchGNews(90);
+            return results;
+        });
+        cacheSet(ck, items, getSmartTTL(300000));
         return res.json({ success: true, data: items, source: 'Google News' });
     } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return sendCachedJson(res, stale, ck, { stale: true, source: 'google-news' });
         return res.json({ success: false, data: [], source: null, error: e.message });
+    }
+});
+
+// ─── Auth: Server-side Google token verification ─────────────────────────────
+app.post('/api/auth/verify', async (req, res) => {
+    if (!oauthClient) {
+        return res.status(503).json({ success: false, error: 'Google OAuth not configured on server' });
+    }
+    const { credential } = req.body;
+    if (!credential) {
+        return res.status(400).json({ success: false, error: 'credential required' });
+    }
+    try {
+        const ticket = await oauthClient.verifyIdToken({
+            idToken: credential,
+            audience: GOOGLE_CLIENT_ID,
+        });
+        const payload = ticket.getPayload();
+        res.json({
+            success: true,
+            data: {
+                sub: payload.sub,
+                email: payload.email,
+                name: payload.name,
+                picture: payload.picture,
+                emailVerified: payload.email_verified,
+                exp: payload.exp,
+            },
+        });
+    } catch (e) {
+        res.status(401).json({ success: false, error: 'Invalid token', detail: e.message });
     }
 });
 
@@ -2293,6 +2589,7 @@ app.get('{*path}', (req, res, next) => {
 });
 
 // ─── Start ────────────────────────────────────────────────────────────────────
+restoreCacheSnapshot();
 startMcp();
 startBackgroundRefresh();
 app.listen(PORT, () => {

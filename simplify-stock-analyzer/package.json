@@ -5,10 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "proxy": "node server/proxy.js",
-    "dev:all": "start node server/proxy.js && vite",
+    "proxy": "node --env-file=.env server/proxy.js",
+    "dev:all": "start node --env-file=.env server/proxy.js && vite",
     "build": "vite build",
-    "start": "node server/proxy.js",
+    "start": "node --env-file=.env server/proxy.js",
     "lint": "eslint .",
     "preview": "vite preview"
   },
