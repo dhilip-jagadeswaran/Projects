@@ -1,0 +1,1956 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FundLens · PRD v2.0 · Full Comparison Platform</title>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,wght@0,300;0,600;0,900;1,300;1,600&family=Outfit:wght@300;400;500&family=Fira+Code:wght@300;400&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #faf7f2;
+  --ink: #1c1917;
+  --surface: #ffffff;
+  --border: #e5ddd0;
+  --muted: #78716c;
+  --amber: #b45309;
+  --amber-bg: #fffbeb;
+  --teal: #0f766e;
+  --teal-bg: #f0fdfa;
+  --indigo: #4338ca;
+  --indigo-bg: #eef2ff;
+  --rose: #be123c;
+  --rose-bg: #fff1f2;
+  --green: #15803d;
+  --green-bg: #f0fdf4;
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: 'Outfit', sans-serif;
+  font-weight: 300;
+  line-height: 1.75;
+  font-size: 15px;
+}
+
+/* ── COVER ── */
+.cover {
+  min-height: 100vh;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding: 3rem 5rem;
+  background: var(--ink);
+  color: white;
+  position: relative;
+  overflow: hidden;
+}
+
+.cover-grid-bg {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+  background-size: 60px 60px;
+  pointer-events: none;
+}
+
+.cover-glow {
+  position: absolute;
+  width: 500px; height: 500px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(180,83,9,0.25) 0%, transparent 70%);
+  top: -100px; right: -100px;
+  pointer-events: none;
+}
+
+.cover-glow2 {
+  position: absolute;
+  width: 400px; height: 400px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(15,118,110,0.2) 0%, transparent 70%);
+  bottom: -100px; left: 100px;
+  pointer-events: none;
+}
+
+.cover-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  position: relative; z-index: 1;
+}
+
+.wordmark {
+  font-family: 'Fraunces', serif;
+  font-weight: 900;
+  font-size: 1.2rem;
+  letter-spacing: -0.02em;
+  color: white;
+}
+
+.wordmark span { color: #f59e0b; }
+
+.doc-info {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.65rem;
+  color: rgba(255,255,255,0.35);
+  text-align: right;
+  line-height: 1.9;
+}
+
+.cover-mid {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  position: relative; z-index: 1;
+  padding: 3rem 0;
+}
+
+.eyebrow {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.62rem;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #f59e0b;
+  margin-bottom: 1.5rem;
+}
+
+h1 {
+  font-family: 'Fraunces', serif;
+  font-weight: 900;
+  font-size: clamp(3.5rem, 7vw, 6.5rem);
+  line-height: 0.92;
+  letter-spacing: -0.03em;
+  color: white;
+  margin-bottom: 1rem;
+}
+
+h1 em {
+  font-style: italic;
+  font-weight: 300;
+  color: rgba(255,255,255,0.4);
+}
+
+.cover-sub {
+  font-family: 'Fraunces', serif;
+  font-weight: 300;
+  font-style: italic;
+  font-size: 1.3rem;
+  color: rgba(255,255,255,0.5);
+  margin-bottom: 2rem;
+  max-width: 500px;
+}
+
+.cover-desc {
+  max-width: 540px;
+  font-size: 0.92rem;
+  color: rgba(255,255,255,0.55);
+  border-left: 2px solid #f59e0b;
+  padding-left: 1.2rem;
+  line-height: 1.8;
+}
+
+.cover-bottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding-top: 2.5rem;
+  border-top: 1px solid rgba(255,255,255,0.1);
+  position: relative; z-index: 1;
+}
+
+.cover-stats {
+  display: flex;
+  gap: 3.5rem;
+}
+
+.cs-val {
+  font-family: 'Fraunces', serif;
+  font-weight: 600;
+  font-size: 1.8rem;
+  color: white;
+  line-height: 1;
+}
+
+.cs-label {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.58rem;
+  color: rgba(255,255,255,0.35);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  margin-top: 0.2rem;
+}
+
+.cover-tags {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ctag {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.58rem;
+  padding: 0.3rem 0.7rem;
+  border: 1px solid rgba(255,255,255,0.15);
+  color: rgba(255,255,255,0.4);
+  letter-spacing: 0.05em;
+}
+
+.ctag.lit { border-color: #f59e0b; color: #f59e0b; }
+
+/* ── PAGE ── */
+.page {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 5rem 2rem 8rem;
+}
+
+/* ── TOC ── */
+.toc {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  margin-bottom: 5rem;
+  overflow: hidden;
+}
+
+.toc-head {
+  grid-column: 1/-1;
+  background: var(--ink);
+  color: white;
+  padding: 1.2rem 2rem;
+  font-family: 'Fraunces', serif;
+  font-weight: 600;
+  font-size: 0.9rem;
+  letter-spacing: 0.05em;
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.toc-head::after {
+  content: 'CONTENTS';
+  font-family: 'Fira Code', monospace;
+  font-size: 0.55rem;
+  letter-spacing: 0.2em;
+  color: rgba(255,255,255,0.3);
+  margin-left: auto;
+}
+
+.toc-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.8rem;
+  padding: 0.6rem 1.5rem;
+  border-bottom: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--muted);
+  transition: background 0.15s;
+}
+
+.toc-row:hover { background: var(--bg); }
+.toc-n { font-family: 'Fira Code', monospace; font-size: 0.62rem; color: var(--amber); min-width: 1.5rem; }
+
+/* ── SECTION ── */
+.section { margin-bottom: 5rem; }
+
+.sec-header {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+.sec-num {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.6rem;
+  color: var(--amber);
+  letter-spacing: 0.15em;
+  white-space: nowrap;
+}
+
+.sec-rule { flex: 1; height: 1px; background: var(--border); }
+
+h2 {
+  font-family: 'Fraunces', serif;
+  font-weight: 900;
+  font-size: 2.2rem;
+  color: var(--ink);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  margin-bottom: 1rem;
+}
+
+h3 {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.65rem;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--teal);
+  margin: 2.5rem 0 1rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid var(--border);
+}
+
+p { color: var(--muted); margin-bottom: 0.9rem; font-size: 0.93rem; }
+
+/* ── CALLOUT ── */
+.callout {
+  padding: 1.3rem 1.8rem;
+  margin: 1.5rem 0;
+  border: 1px solid;
+  position: relative;
+  font-size: 0.88rem;
+}
+
+.callout::before {
+  content: attr(data-tag);
+  position: absolute;
+  top: -0.6rem; left: 1.2rem;
+  padding: 0 0.5rem;
+  font-family: 'Fira Code', monospace;
+  font-size: 0.55rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+}
+
+.callout.amber { background: var(--amber-bg); border-color: #fcd34d; color: var(--amber); }
+.callout.amber::before { background: var(--amber-bg); color: var(--amber); }
+.callout.teal { background: var(--teal-bg); border-color: #5eead4; color: var(--teal); }
+.callout.teal::before { background: var(--teal-bg); color: var(--teal); }
+.callout.ink { background: var(--ink); border-color: var(--ink); color: rgba(255,255,255,0.75); }
+.callout.ink::before { background: var(--ink); color: #f59e0b; }
+.callout.rose { background: var(--rose-bg); border-color: #fda4af; color: var(--rose); }
+.callout.rose::before { background: var(--rose-bg); color: var(--rose); }
+
+/* ── FUND CATEGORY TABLE ── */
+.fund-category {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  margin: 1rem 0;
+  overflow: hidden;
+}
+
+.fc-head {
+  display: grid;
+  grid-template-columns: 220px 1fr;
+  background: var(--ink);
+  color: white;
+  padding: 0.9rem 1.5rem;
+  align-items: center;
+}
+
+.fc-cat-name {
+  font-family: 'Fraunces', serif;
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+
+.fc-cat-tag {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.58rem;
+  color: rgba(255,255,255,0.4);
+  letter-spacing: 0.1em;
+  justify-self: end;
+}
+
+.fc-body { padding: 1.2rem 1.5rem; }
+
+.fc-sub-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+
+.fc-sub {
+  font-size: 0.78rem;
+  color: var(--ink);
+  padding: 0.35rem 0.7rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+
+.fc-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.8rem;
+  padding-top: 0.8rem;
+  border-top: 1px solid var(--border);
+}
+
+.metric-chip {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.58rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid;
+  letter-spacing: 0.05em;
+}
+
+.mc-amber  { color: var(--amber); border-color: #fcd34d; background: var(--amber-bg); }
+.mc-teal   { color: var(--teal);  border-color: #5eead4; background: var(--teal-bg); }
+.mc-indigo { color: var(--indigo);border-color: #a5b4fc; background: var(--indigo-bg); }
+.mc-rose   { color: var(--rose);  border-color: #fda4af; background: var(--rose-bg); }
+.mc-green  { color: var(--green); border-color: #86efac; background: var(--green-bg); }
+
+/* ── API TABLE ── */
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.83rem;
+  margin: 1.5rem 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+thead th {
+  background: var(--ink);
+  color: rgba(255,255,255,0.7);
+  font-family: 'Fira Code', monospace;
+  font-size: 0.58rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  padding: 0.85rem 1rem;
+  text-align: left;
+  font-weight: 400;
+}
+
+tbody td {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  vertical-align: top;
+}
+
+tbody tr:last-child td { border-bottom: none; }
+tbody tr:hover td { background: var(--bg); }
+
+code {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 0.1rem 0.4rem;
+  color: var(--teal);
+}
+
+/* ── METRIC SPEC CARDS ── */
+.metric-spec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  margin: 1.5rem 0;
+}
+
+.msc {
+  background: var(--surface);
+  padding: 1.4rem;
+  transition: background 0.15s;
+}
+
+.msc:hover { background: var(--bg); }
+
+.msc-label {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--amber);
+  margin-bottom: 0.5rem;
+}
+
+.msc-name {
+  font-family: 'Fraunces', serif;
+  font-weight: 600;
+  font-size: 1rem;
+  color: var(--ink);
+  margin-bottom: 0.3rem;
+}
+
+.msc-formula {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.72rem;
+  color: var(--teal);
+  background: var(--teal-bg);
+  padding: 0.4rem 0.6rem;
+  margin: 0.5rem 0;
+  border-left: 2px solid var(--teal);
+}
+
+.msc-desc { font-size: 0.78rem; color: var(--muted); margin: 0; line-height: 1.5; }
+
+.msc-applies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.8rem;
+}
+
+.apply-tag {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.54rem;
+  padding: 0.15rem 0.45rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  letter-spacing: 0.05em;
+}
+
+/* ── PERSONA ROW ── */
+.persona-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  margin: 1.5rem 0;
+}
+
+.persona {
+  background: var(--surface);
+  padding: 1.5rem;
+}
+
+.p-accent { height: 3px; width: 28px; margin-bottom: 1.2rem; }
+.pa1 { background: var(--amber); }
+.pa2 { background: var(--teal); }
+.pa3 { background: var(--indigo); }
+
+.p-name { font-family: 'Fraunces', serif; font-weight: 600; font-size: 1.05rem; color: var(--ink); }
+.p-role { font-family: 'Fira Code', monospace; font-size: 0.58rem; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 1rem; }
+
+.p-list { list-style: none; }
+.p-list li { font-size: 0.8rem; color: var(--muted); padding: 0.3rem 0; padding-left: 1rem; position: relative; border-bottom: 1px solid var(--border); }
+.p-list li:last-child { border: none; }
+.p-list li::before { content: '›'; position: absolute; left: 0; color: var(--amber); }
+
+/* ── TIMELINE ── */
+.timeline { margin: 2rem 0; }
+
+.tl-item {
+  display: grid;
+  grid-template-columns: 100px 1fr;
+  gap: 2rem;
+  margin-bottom: 1px;
+}
+
+.tl-label {
+  text-align: right;
+  font-family: 'Fira Code', monospace;
+  font-size: 0.6rem;
+  color: var(--muted);
+  letter-spacing: 0.05em;
+  padding-top: 1.3rem;
+  line-height: 1.7;
+}
+
+.tl-box {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--amber);
+  padding: 1.2rem 1.5rem;
+}
+
+.tl-item:nth-child(2) .tl-box { border-left-color: var(--teal); }
+.tl-item:nth-child(3) .tl-box { border-left-color: var(--indigo); }
+.tl-item:nth-child(4) .tl-box { border-left-color: var(--rose); }
+
+.tl-phase {
+  font-family: 'Fira Code', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--amber);
+  margin-bottom: 0.3rem;
+}
+
+.tl-item:nth-child(2) .tl-phase { color: var(--teal); }
+.tl-item:nth-child(3) .tl-phase { color: var(--indigo); }
+.tl-item:nth-child(4) .tl-phase { color: var(--rose); }
+
+.tl-title { font-family: 'Fraunces', serif; font-weight: 600; font-size: 1rem; color: var(--ink); margin-bottom: 0.6rem; }
+
+.tl-items { list-style: none; }
+.tl-items li { font-size: 0.8rem; color: var(--muted); padding: 0.2rem 0; padding-left: 1.2rem; position: relative; }
+.tl-items li::before { content: '—'; position: absolute; left: 0; color: var(--border); }
+
+/* ── RISK GRID ── */
+.risk-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  margin: 1.5rem 0;
+}
+
+.risk-item {
+  background: var(--surface);
+  padding: 1.3rem 1.5rem;
+  border-top: 2px solid var(--border);
+}
+
+.risk-item.r1 { border-top-color: var(--rose); }
+.risk-item.r2 { border-top-color: var(--amber); }
+.risk-item.r3 { border-top-color: var(--teal); }
+.risk-item.r4 { border-top-color: var(--indigo); }
+
+.risk-title { font-family: 'Fraunces', serif; font-weight: 600; font-size: 0.9rem; color: var(--ink); margin-bottom: 0.3rem; }
+.risk-desc { font-size: 0.79rem; color: var(--muted); margin: 0; }
+.risk-mit { font-size: 0.75rem; color: var(--teal); margin-top: 0.5rem; padding-top: 0.5rem; border-top: 1px solid var(--border); }
+
+/* ── FEATURE LIST ── */
+ul.feat { list-style: none; padding: 0; }
+ul.feat li { padding: 0.4rem 0; padding-left: 1.4rem; position: relative; font-size: 0.9rem; color: var(--muted); border-bottom: 1px solid var(--border); }
+ul.feat li:last-child { border: none; }
+ul.feat li::before { content: '→'; position: absolute; left: 0; color: var(--amber); font-size: 0.8rem; }
+
+/* ── METRICS OKRS ── */
+.okr-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 1px;
+  background: var(--border);
+  border: 1px solid var(--border);
+  margin: 1.5rem 0;
+}
+
+.okr-card {
+  background: var(--surface);
+  padding: 1.3rem;
+  text-align: center;
+}
+
+.okr-val { font-family: 'Fraunces', serif; font-weight: 900; font-size: 2rem; color: var(--ink); line-height: 1; }
+.okr-key { font-family: 'Fira Code', monospace; font-size: 0.58rem; color: var(--muted); letter-spacing: 0.1em; text-transform: uppercase; margin-top: 0.3rem; }
+.okr-target { font-size: 0.78rem; color: var(--amber); margin-top: 0.2rem; }
+
+/* ── DIVIDER ── */
+.sep {
+  display: flex;
+  align-items: center;
+  gap: 1.2rem;
+  margin: 4rem 0;
+  font-family: 'Fira Code', monospace;
+  font-size: 0.55rem;
+  letter-spacing: 0.2em;
+  color: var(--border);
+}
+.sep::before, .sep::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+/* ── FOOTER ── */
+.doc-footer {
+  background: var(--ink);
+  color: rgba(255,255,255,0.3);
+  padding: 2rem 5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: 'Fira Code', monospace;
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+}
+
+@media (max-width: 700px) {
+  .cover { padding: 1.5rem; }
+  h1 { font-size: 3rem; }
+  .persona-row, .risk-grid { grid-template-columns: 1fr; }
+  .toc { grid-template-columns: 1fr; }
+  .tl-item { grid-template-columns: 70px 1fr; gap: 1rem; }
+  .metric-spec-grid { grid-template-columns: 1fr; }
+  .cover-stats { gap: 1.5rem; }
+  .doc-footer { flex-direction: column; gap: 0.5rem; text-align: center; padding: 1.5rem; }
+}
+</style>
+</head>
+<body>
+
+<!-- ══ COVER ══ -->
+<div class="cover">
+  <div class="cover-grid-bg"></div>
+  <div class="cover-glow"></div>
+  <div class="cover-glow2"></div>
+
+  <div class="cover-top">
+    <div class="wordmark">Fund<span>Lens</span></div>
+    <div class="doc-info">PRD · Version 2.0<br>March 2026 · DRAFT</div>
+  </div>
+
+  <div class="cover-mid">
+    <div class="eyebrow">// Product Requirements Document — Indian Mutual Fund Comparison Platform</div>
+    <h1>Every Fund.<br><em>Every</em> Metric.<br>Zero Advice.</h1>
+    <p class="cover-sub">Open-data comparison across all SEBI fund categories</p>
+    <p class="cover-desc">
+      FundLens ingests publicly available AMFI, mfapi.in, and BSE/NSE open data to surface
+      category-specific comparison metrics for every mutual fund type in India —
+      equity, debt, hybrid, solution-oriented, index, ETF, and FoF.
+      Investors see the numbers. They decide.
+    </p>
+  </div>
+
+  <div class="cover-bottom">
+    <div class="cover-stats">
+      <div><div class="cs-val">1,500+</div><div class="cs-label">Schemes</div></div>
+      <div><div class="cs-val">44</div><div class="cs-label">AMCs</div></div>
+      <div><div class="cs-val">36+</div><div class="cs-label">SEBI Sub-Categories</div></div>
+      <div><div class="cs-val">100%</div><div class="cs-label">Open APIs</div></div>
+    </div>
+    <div class="cover-tags">
+      <span class="ctag lit">No Transactions</span>
+      <span class="ctag lit">No Advice</span>
+      <span class="ctag">AMFI Data</span>
+      <span class="ctag">mfapi.in</span>
+      <span class="ctag">Free to Build</span>
+    </div>
+  </div>
+</div>
+
+<!-- ══ PAGE ══ -->
+<div class="page">
+
+  <!-- TOC -->
+  <div class="toc">
+    <div class="toc-head">Table of Contents</div>
+    <div class="toc-row"><span class="toc-n">01</span> Executive Summary</div>
+    <div class="toc-row"><span class="toc-n">10</span> Success Metrics</div>
+    <div class="toc-row"><span class="toc-n">02</span> Problem Statement</div>
+    <div class="toc-row"><span class="toc-n">11</span> Risks & Mitigations</div>
+    <div class="toc-row"><span class="toc-n">03</span> Target Users</div>
+    <div class="toc-row"><span class="toc-n">12</span> Roadmap</div>
+    <div class="toc-row"><span class="toc-n">04</span> All Fund Categories Covered</div>
+    <div class="toc-row"><span class="toc-n">13</span> Competitive Landscape</div>
+    <div class="toc-row"><span class="toc-n">05</span> Core Features</div>
+    <div class="toc-row"><span class="toc-n">14</span> Business Model & Monetization</div>
+    <div class="toc-row"><span class="toc-n">06</span> Comparison Engine</div>
+    <div class="toc-row"><span class="toc-n">15</span> Authentication & Data Privacy</div>
+    <div class="toc-row"><span class="toc-n">07</span> Category-Specific Metrics</div>
+    <div class="toc-row"><span class="toc-n">16</span> Accessibility</div>
+    <div class="toc-row"><span class="toc-n">08</span> Open-Source Data APIs</div>
+    <div class="toc-row"><span class="toc-n">17</span> Non-Functional Requirements</div>
+    <div class="toc-row"><span class="toc-n">09</span> Tech Stack & Architecture</div>
+    <div class="toc-row"><span class="toc-n">18</span> Testing Strategy</div>
+  </div>
+
+  <!-- 01 EXECUTIVE SUMMARY -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">01 · EXECUTIVE SUMMARY</span><span class="sec-rule"></span></div>
+    <h2>What FundLens Is</h2>
+    <p>FundLens is a mutual fund comparison platform for Indian investors. It covers all SEBI-defined fund categories — equity, debt, hybrid, solution-oriented, index/ETF, and Fund of Funds — and surfaces the metrics that actually matter for each category.</p>
+    <p>All data is sourced from free, publicly available APIs. No brokerage tie-up, no SEBI RA licence, no transaction plumbing. The platform educates through data and lets investors draw their own conclusions.</p>
+
+    <div class="callout ink" data-tag="Core Principle">
+      FundLens never says "buy this" or "this is better." It says "here is how these funds differ across these dimensions, for this category." The investor owns the decision entirely.
+    </div>
+
+    <h3>What Makes This Different</h3>
+    <ul class="feat">
+      <li>Metrics are <strong>category-aware</strong> — a liquid fund is never compared on the same axes as a small-cap equity fund</li>
+      <li>All data from <strong>free open APIs</strong> — zero vendor lock-in, zero licensing cost</li>
+      <li>Covers <strong>all 36+ SEBI sub-categories</strong> — not just popular equity funds</li>
+      <li>Plain-language metric explanations alongside every data point</li>
+      <li>Side-by-side comparison of up to 5 funds within the same category</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 02 PROBLEM -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">02 · PROBLEM STATEMENT</span><span class="sec-rule"></span></div>
+    <h2>What's Broken Today</h2>
+
+    <p>Existing platforms either show too little (just trailing returns and star ratings) or too much (jargon-heavy dashboards designed for professionals). The deeper problem is that most platforms use the same metrics regardless of fund type.</p>
+
+    <div class="callout rose" data-tag="Critical Gap">
+      Comparing a liquid fund to a small-cap fund using the same metrics (1Y / 3Y / 5Y returns) is meaningless and misleading. Different fund types require categorically different analytical lenses.
+    </div>
+
+    <h3>Key Pain Points</h3>
+    <ul class="feat">
+      <li>Debt fund investors can't easily compare credit quality, modified duration, or YTM across schemes</li>
+      <li>Index fund / ETF investors can't compare tracking error, tracking difference, or impact cost</li>
+      <li>Hybrid fund investors can't see dynamic asset allocation history or equity-debt split over time</li>
+      <li>No platform explains <em>why</em> a metric matters for a given category in plain language</li>
+      <li>Existing tools don't surface solution-oriented fund (ELSS, retirement, children's) specific data like lock-in, tax benefit, and maturity profile</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 03 USERS -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">03 · TARGET USERS</span><span class="sec-rule"></span></div>
+    <h2>Who Uses FundLens</h2>
+
+    <div class="persona-row">
+      <div class="persona">
+        <div class="p-accent pa1"></div>
+        <div class="p-name">Vikram Nair</div>
+        <div class="p-role">Self-directed retail investor · Kochi</div>
+        <ul class="p-list">
+          <li>Researches before investing, reads scheme documents</li>
+          <li>Wants to compare 2–3 funds before starting SIP</li>
+          <li>Needs plain-language metric explanations</li>
+          <li>Interested in ELSS for tax saving under 80C</li>
+          <li>Doesn't want to be told what to buy</li>
+        </ul>
+      </div>
+      <div class="persona">
+        <div class="p-accent pa2"></div>
+        <div class="p-name">Sneha Kulkarni</div>
+        <div class="p-role">Fixed income focused investor · Pune</div>
+        <ul class="p-list">
+          <li>Invests primarily in debt funds for stability</li>
+          <li>Wants to compare credit quality and YTM across schemes</li>
+          <li>Needs modified duration data to manage interest rate risk</li>
+          <li>Compares liquid vs ultra-short for emergency corpus</li>
+          <li>Not served by equity-centric tools</li>
+        </ul>
+      </div>
+      <div class="persona">
+        <div class="p-accent pa3"></div>
+        <div class="p-name">Ankit Shah</div>
+        <div class="p-role">DIY passive investor · Ahmedabad</div>
+        <ul class="p-list">
+          <li>Only invests in index funds and ETFs</li>
+          <li>Needs tracking error, tracking difference comparison</li>
+          <li>Cares deeply about expense ratio differences</li>
+          <li>Wants to compare Nifty 50 index funds across all AMCs</li>
+          <li>Impact cost matters for ETF liquidity assessment</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 04 ALL FUND CATEGORIES -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">04 · ALL FUND CATEGORIES COVERED</span><span class="sec-rule"></span></div>
+    <h2>Every SEBI Category. No Exceptions.</h2>
+    <p>SEBI's October 2017 circular mandated 36 standardised fund categories. FundLens covers all of them with category-aware analytics.</p>
+
+    <!-- EQUITY -->
+    <div class="fund-category">
+      <div class="fc-head">
+        <div class="fc-cat-name">🔵 Equity Funds</div>
+        <div class="fc-cat-tag">10 Sub-Categories</div>
+      </div>
+      <div class="fc-body">
+        <div class="fc-sub-grid">
+          <div class="fc-sub">Large Cap</div>
+          <div class="fc-sub">Mid Cap</div>
+          <div class="fc-sub">Small Cap</div>
+          <div class="fc-sub">Large & Mid Cap</div>
+          <div class="fc-sub">Multi Cap</div>
+          <div class="fc-sub">Flexi Cap</div>
+          <div class="fc-sub">Dividend Yield</div>
+          <div class="fc-sub">Value / Contra</div>
+          <div class="fc-sub">Focused Fund</div>
+          <div class="fc-sub">Sectoral / Thematic</div>
+        </div>
+        <div class="fc-metrics">
+          <span class="metric-chip mc-amber">Sharpe Ratio</span>
+          <span class="metric-chip mc-amber">Sortino Ratio</span>
+          <span class="metric-chip mc-amber">Alpha (vs benchmark)</span>
+          <span class="metric-chip mc-amber">Beta</span>
+          <span class="metric-chip mc-teal">Rolling Returns (1/3/5Y)</span>
+          <span class="metric-chip mc-teal">Max Drawdown</span>
+          <span class="metric-chip mc-teal">Standard Deviation</span>
+          <span class="metric-chip mc-indigo">Market Cap Allocation %</span>
+          <span class="metric-chip mc-indigo">Sector Concentration</span>
+          <span class="metric-chip mc-indigo">Portfolio Overlap %</span>
+          <span class="metric-chip mc-rose">TER (Direct vs Regular)</span>
+          <span class="metric-chip mc-rose">Exit Load</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- DEBT -->
+    <div class="fund-category">
+      <div class="fc-head">
+        <div class="fc-cat-name">🟡 Debt Funds</div>
+        <div class="fc-cat-tag">16 Sub-Categories</div>
+      </div>
+      <div class="fc-body">
+        <div class="fc-sub-grid">
+          <div class="fc-sub">Overnight</div>
+          <div class="fc-sub">Liquid</div>
+          <div class="fc-sub">Ultra Short Duration</div>
+          <div class="fc-sub">Low Duration</div>
+          <div class="fc-sub">Money Market</div>
+          <div class="fc-sub">Short Duration</div>
+          <div class="fc-sub">Medium Duration</div>
+          <div class="fc-sub">Medium-Long Duration</div>
+          <div class="fc-sub">Long Duration</div>
+          <div class="fc-sub">Dynamic Bond</div>
+          <div class="fc-sub">Corporate Bond</div>
+          <div class="fc-sub">Credit Risk</div>
+          <div class="fc-sub">Banking & PSU</div>
+          <div class="fc-sub">Gilt</div>
+          <div class="fc-sub">Gilt with 10Y Const. Duration</div>
+          <div class="fc-sub">Floater</div>
+        </div>
+        <div class="fc-metrics">
+          <span class="metric-chip mc-amber">Yield to Maturity (YTM)</span>
+          <span class="metric-chip mc-amber">Modified Duration</span>
+          <span class="metric-chip mc-amber">Macaulay Duration</span>
+          <span class="metric-chip mc-teal">Credit Quality (AAA %)</span>
+          <span class="metric-chip mc-teal">Average Maturity</span>
+          <span class="metric-chip mc-teal">Interest Rate Sensitivity</span>
+          <span class="metric-chip mc-indigo">Rolling Returns (7D/15D/1M/3M/1Y)</span>
+          <span class="metric-chip mc-indigo">Annualised Volatility</span>
+          <span class="metric-chip mc-rose">TER</span>
+          <span class="metric-chip mc-rose">Exit Load</span>
+          <span class="metric-chip mc-green">Liquidity (AUM size)</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- HYBRID -->
+    <div class="fund-category">
+      <div class="fc-head">
+        <div class="fc-cat-name">🟢 Hybrid Funds</div>
+        <div class="fc-cat-tag">7 Sub-Categories</div>
+      </div>
+      <div class="fc-body">
+        <div class="fc-sub-grid">
+          <div class="fc-sub">Conservative Hybrid</div>
+          <div class="fc-sub">Balanced Hybrid</div>
+          <div class="fc-sub">Aggressive Hybrid</div>
+          <div class="fc-sub">Dynamic Asset Allocation (BAF)</div>
+          <div class="fc-sub">Multi Asset Allocation</div>
+          <div class="fc-sub">Arbitrage Fund</div>
+          <div class="fc-sub">Equity Savings</div>
+        </div>
+        <div class="fc-metrics">
+          <span class="metric-chip mc-amber">Equity-Debt Split History</span>
+          <span class="metric-chip mc-amber">Dynamic Allocation Model</span>
+          <span class="metric-chip mc-teal">Sharpe Ratio</span>
+          <span class="metric-chip mc-teal">Max Drawdown</span>
+          <span class="metric-chip mc-indigo">Rolling Returns</span>
+          <span class="metric-chip mc-indigo">Arbitrage Spread (for Arbitrage funds)</span>
+          <span class="metric-chip mc-rose">TER</span>
+          <span class="metric-chip mc-green">Tax Efficiency (equity treatment threshold)</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- INDEX / ETF -->
+    <div class="fund-category">
+      <div class="fc-head">
+        <div class="fc-cat-name">🟠 Index Funds & ETFs</div>
+        <div class="fc-cat-tag">2 Types · Multiple Indices</div>
+      </div>
+      <div class="fc-body">
+        <div class="fc-sub-grid">
+          <div class="fc-sub">Nifty 50 Index Funds</div>
+          <div class="fc-sub">Sensex Index Funds</div>
+          <div class="fc-sub">Nifty Next 50</div>
+          <div class="fc-sub">Nifty Midcap 150</div>
+          <div class="fc-sub">Nifty Smallcap 250</div>
+          <div class="fc-sub">International Index</div>
+          <div class="fc-sub">Sector ETFs</div>
+          <div class="fc-sub">Gold ETFs</div>
+          <div class="fc-sub">Debt ETFs</div>
+          <div class="fc-sub">Liquid ETFs</div>
+        </div>
+        <div class="fc-metrics">
+          <span class="metric-chip mc-amber">Tracking Error (1Y rolling)</span>
+          <span class="metric-chip mc-amber">Tracking Difference (annual)</span>
+          <span class="metric-chip mc-teal">TER (most critical metric)</span>
+          <span class="metric-chip mc-teal">AUM (liquidity proxy)</span>
+          <span class="metric-chip mc-indigo">Average Bid-Ask Spread (ETF)</span>
+          <span class="metric-chip mc-indigo">Impact Cost (ETF)</span>
+          <span class="metric-chip mc-rose">Replication Method (full/sample)</span>
+          <span class="metric-chip mc-green">iNAV vs Market Price (ETF premium/discount)</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- SOLUTION ORIENTED -->
+    <div class="fund-category">
+      <div class="fc-head">
+        <div class="fc-cat-name">🔴 Solution-Oriented Funds</div>
+        <div class="fc-cat-tag">3 Sub-Categories</div>
+      </div>
+      <div class="fc-body">
+        <div class="fc-sub-grid">
+          <div class="fc-sub">ELSS (Tax Saving)</div>
+          <div class="fc-sub">Retirement Fund</div>
+          <div class="fc-sub">Children's Fund</div>
+        </div>
+        <div class="fc-metrics">
+          <span class="metric-chip mc-amber">Lock-in Period</span>
+          <span class="metric-chip mc-amber">Tax Benefit (80C eligibility)</span>
+          <span class="metric-chip mc-teal">Returns since inception</span>
+          <span class="metric-chip mc-teal">Sharpe / Sortino Ratio</span>
+          <span class="metric-chip mc-indigo">Rolling 3Y Returns (min lock-in window)</span>
+          <span class="metric-chip mc-indigo">Portfolio Equity %</span>
+          <span class="metric-chip mc-rose">TER</span>
+          <span class="metric-chip mc-green">Max Drawdown (3Y window)</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- FOF -->
+    <div class="fund-category">
+      <div class="fc-head">
+        <div class="fc-cat-name">🟣 Fund of Funds (FoF)</div>
+        <div class="fc-cat-tag">Domestic & Overseas</div>
+      </div>
+      <div class="fc-body">
+        <div class="fc-sub-grid">
+          <div class="fc-sub">Domestic FoF</div>
+          <div class="fc-sub">Overseas / International FoF</div>
+        </div>
+        <div class="fc-metrics">
+          <span class="metric-chip mc-amber">Underlying Fund TER + FoF TER (total cost)</span>
+          <span class="metric-chip mc-teal">Underlying Fund Strategy</span>
+          <span class="metric-chip mc-indigo">Currency Risk (for overseas FoF)</span>
+          <span class="metric-chip mc-rose">Rolling Returns</span>
+          <span class="metric-chip mc-green">Tax Treatment (debt taxation applies)</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 05 CORE FEATURES -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">05 · CORE FEATURES</span><span class="sec-rule"></span></div>
+    <h2>What the Platform Does</h2>
+
+    <h3>Fund Discovery & Search</h3>
+    <ul class="feat">
+      <li>Search across all 1,500+ AMFI-registered schemes by name, AMC, or SEBI category</li>
+      <li>Filter by category, sub-category, AUM range, TER range, fund age, and benchmark index</li>
+      <li>Quick-view card showing top 5 metrics for that fund's category on hover</li>
+      <li>Category-switcher that automatically adjusts the metric set displayed</li>
+    </ul>
+
+    <h3>Fund Detail Page</h3>
+    <ul class="feat">
+      <li>NAV history chart (1M / 3M / 6M / 1Y / 3Y / 5Y / Max) from mfapi.in</li>
+      <li>Full metric dashboard — category-specific metrics prominently displayed, universal metrics below</li>
+      <li>Plain-English tooltip for every metric explaining what it means and why it matters for this category</li>
+      <li>Portfolio holdings (top 10 stocks / bonds) from AMFI monthly disclosure</li>
+      <li>Sector / instrument type allocation chart</li>
+      <li>Direct vs Regular plan comparison panel (expense drag calculator)</li>
+      <li>Historical TER trend (where data available)</li>
+    </ul>
+
+    <h3>Fund Comparator (Core Feature)</h3>
+    <ul class="feat">
+      <li>Compare up to 5 funds — restricted to same SEBI category only (apples-to-apples)</li>
+      <li>Side-by-side table of all category-specific metrics with visual highlighting</li>
+      <li>Green/amber/red colouring shows relative standing within compared set (not absolute judgement)</li>
+      <li>Rolling returns chart overlaying all compared funds on one axis</li>
+      <li>Holdings overlap matrix — shows common stocks/bonds across compared funds</li>
+      <li>Export comparison as PDF (static snapshot with AMFI data disclaimer)</li>
+    </ul>
+
+    <h3>Category Explorer</h3>
+    <ul class="feat">
+      <li>Visual map of all SEBI categories with brief description of purpose and typical investor profile</li>
+      <li>Risk-return scatter plot of all funds within a selected category</li>
+      <li>Sortable table of all funds in a category by any metric</li>
+    </ul>
+
+    <h3>Tools</h3>
+    <ul class="feat">
+      <li>SIP growth calculator — shows projected corpus at historical category average returns (not a guarantee)</li>
+      <li>TER drag calculator — shows rupee impact of expense ratio difference over 10/15/20 years</li>
+      <li>Tracking error explainer for index funds — compares all Nifty 50 funds on one screen</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 06 COMPARISON ENGINE -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">06 · COMPARISON ENGINE DESIGN</span><span class="sec-rule"></span></div>
+    <h2>How Comparison Works</h2>
+
+    <div class="callout teal" data-tag="Design Rule">
+      Funds can only be compared within the same SEBI sub-category. The UI enforces this. Cross-category comparison is intentionally blocked to prevent misleading analysis.
+    </div>
+
+    <h3>Metric Scoring (Display Only — Not a Recommendation)</h3>
+    <p>Within a comparison set, each metric is ranked relatively. A green highlight means "highest in this compared set" — not "best fund in India." This distinction is communicated clearly in the UI and in a persistent disclaimer.</p>
+
+    <h3>Universal Metrics (All Categories)</h3>
+    <ul class="feat">
+      <li>Trailing returns — 1M, 3M, 6M, 1Y, 2Y, 3Y, 5Y, 7Y, 10Y (where available)</li>
+      <li>Total Expense Ratio — Direct and Regular plan</li>
+      <li>AUM — size and growth trend</li>
+      <li>Fund age and fund manager tenure</li>
+      <li>Exit load structure</li>
+      <li>Minimum investment amount (lumpsum and SIP)</li>
+    </ul>
+
+    <h3>Category-Locked Metrics</h3>
+    <p>Metrics below are only shown when a fund belongs to the relevant category. They are hidden for other categories to avoid confusion.</p>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 07 CATEGORY-SPECIFIC METRICS -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">07 · CATEGORY-SPECIFIC METRICS SPECIFICATION</span><span class="sec-rule"></span></div>
+    <h2>The Right Metric for Every Fund Type</h2>
+
+    <div class="metric-spec-grid">
+
+      <div class="msc">
+        <div class="msc-label">Equity Funds</div>
+        <div class="msc-name">Sharpe Ratio</div>
+        <div class="msc-formula">(Return - Risk Free Rate) / Std Dev</div>
+        <p class="msc-desc">Risk-adjusted return. Higher is better. Use 91-day T-Bill yield as risk-free rate.</p>
+        <div class="msc-applies"><span class="apply-tag">Large Cap</span><span class="apply-tag">Mid Cap</span><span class="apply-tag">Small Cap</span><span class="apply-tag">Flexi Cap</span><span class="apply-tag">ELSS</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">Equity Funds</div>
+        <div class="msc-name">Sortino Ratio</div>
+        <div class="msc-formula">(Return - Risk Free Rate) / Downside Dev</div>
+        <p class="msc-desc">Like Sharpe but penalises only downside volatility. More relevant for equity investors focused on capital protection.</p>
+        <div class="msc-applies"><span class="apply-tag">All Equity</span><span class="apply-tag">Hybrid</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">Equity Funds</div>
+        <div class="msc-name">Alpha (Jensen's)</div>
+        <div class="msc-formula">Return - [Rf + β × (Rm - Rf)]</div>
+        <p class="msc-desc">Excess return over benchmark adjusted for risk taken. Positive alpha means fund manager added value beyond index.</p>
+        <div class="msc-applies"><span class="apply-tag">All Active Equity</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">Equity Funds</div>
+        <div class="msc-name">Max Drawdown</div>
+        <div class="msc-formula">Peak NAV - Trough NAV / Peak NAV × 100</div>
+        <p class="msc-desc">Worst peak-to-trough fall in a given period. Critical for understanding tail risk in equity funds.</p>
+        <div class="msc-applies"><span class="apply-tag">All Equity</span><span class="apply-tag">Hybrid</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">Debt Funds</div>
+        <div class="msc-name">Yield to Maturity (YTM)</div>
+        <div class="msc-formula">Expected annual return if held to maturity</div>
+        <p class="msc-desc">Portfolio-level expected return assuming no defaults and held to maturity. The primary forward-looking indicator for debt funds.</p>
+        <div class="msc-applies"><span class="apply-tag">All Debt</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">Debt Funds</div>
+        <div class="msc-name">Modified Duration</div>
+        <div class="msc-formula">% change in price for 1% rate move</div>
+        <p class="msc-desc">Measures interest rate sensitivity. A duration of 5 means 1% rate rise → ~5% NAV fall. Lower = safer when rates are rising.</p>
+        <div class="msc-applies"><span class="apply-tag">All Debt</span><span class="apply-tag">Gilt</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">Debt Funds</div>
+        <div class="msc-name">Credit Quality Score</div>
+        <div class="msc-formula">Weighted % of AAA/A1+ rated instruments</div>
+        <p class="msc-desc">Higher AAA% = lower credit risk. Critical for corporate bond and credit risk funds. Sourced from monthly portfolio disclosure.</p>
+        <div class="msc-applies"><span class="apply-tag">Corporate Bond</span><span class="apply-tag">Credit Risk</span><span class="apply-tag">Banking & PSU</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">Index Funds / ETFs</div>
+        <div class="msc-name">Tracking Error</div>
+        <div class="msc-formula">Std Dev of (Fund Return - Index Return)</div>
+        <p class="msc-desc">How consistently the fund replicates its index. Lower is better. Annualised, calculated over rolling 1-year window.</p>
+        <div class="msc-applies"><span class="apply-tag">Index Funds</span><span class="apply-tag">ETFs</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">Index Funds / ETFs</div>
+        <div class="msc-name">Tracking Difference</div>
+        <div class="msc-formula">Index Return - Fund Return (1Y)</div>
+        <p class="msc-desc">Total annual return gap vs index. More actionable than tracking error — shows actual cost of indexing including TER, transaction costs, and cash drag.</p>
+        <div class="msc-applies"><span class="apply-tag">Index Funds</span><span class="apply-tag">ETFs</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">ETFs Only</div>
+        <div class="msc-name">Premium / Discount to iNAV</div>
+        <div class="msc-formula">(Market Price - iNAV) / iNAV × 100</div>
+        <p class="msc-desc">ETF market price vs real-time indicative NAV. Large deviations signal liquidity risk. Sourced from NSE/BSE live data.</p>
+        <div class="msc-applies"><span class="apply-tag">Equity ETFs</span><span class="apply-tag">Debt ETFs</span><span class="apply-tag">Gold ETFs</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">Hybrid Funds</div>
+        <div class="msc-name">Equity Allocation History</div>
+        <div class="msc-formula">Monthly equity % from portfolio disclosures</div>
+        <p class="msc-desc">For dynamic asset allocation / BAF funds, shows how aggressively the fund has shifted equity exposure across market cycles.</p>
+        <div class="msc-applies"><span class="apply-tag">BAF / DAA</span><span class="apply-tag">Aggressive Hybrid</span></div>
+      </div>
+
+      <div class="msc">
+        <div class="msc-label">ELSS Funds</div>
+        <div class="msc-name">Rolling 3Y Return</div>
+        <div class="msc-formula">Average of all 3Y return windows</div>
+        <p class="msc-desc">Since ELSS has a mandatory 3-year lock-in, rolling 3Y return is the most relevant performance metric — not trailing 1Y returns.</p>
+        <div class="msc-applies"><span class="apply-tag">ELSS</span></div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 08 APIs -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">08 · OPEN-SOURCE DATA APIs</span><span class="sec-rule"></span></div>
+    <h2>100% Free. No Vendor Lock-in.</h2>
+    <p>FundLens is built entirely on publicly available, free data sources. No paid data vendor required to launch.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>API / Source</th>
+          <th>Data Provided</th>
+          <th>Endpoint / URL</th>
+          <th>Frequency</th>
+          <th>Format</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>mfapi.in</strong></td>
+          <td>Full NAV history for all schemes, scheme metadata, scheme codes</td>
+          <td><code>mfapi.in/mf/{scheme_code}</code></td>
+          <td>Daily (updated ~6 PM IST)</td>
+          <td>JSON · Free</td>
+        </tr>
+        <tr>
+          <td><strong>AMFI NAV File</strong></td>
+          <td>Daily NAV for all schemes from all AMCs</td>
+          <td><code>amfiindia.com/spages/NAVAll.txt</code></td>
+          <td>Daily (5:30 PM IST)</td>
+          <td>Pipe-delimited TXT · Free</td>
+        </tr>
+        <tr>
+          <td><strong>AMFI Scheme Master</strong></td>
+          <td>All scheme names, codes, AMC, category, type</td>
+          <td><code>amfiindia.com/spages/NAVopen.txt</code></td>
+          <td>On demand</td>
+          <td>TXT · Free</td>
+        </tr>
+        <tr>
+          <td><strong>AMFI Monthly Portfolio</strong></td>
+          <td>Fund holdings, sector allocation, credit ratings — published monthly</td>
+          <td>AMFI website PDF / structured data</td>
+          <td>Monthly (within 10 days of month-end)</td>
+          <td>PDF / XLSX · Free</td>
+        </tr>
+        <tr>
+          <td><strong>NSE India Open API</strong></td>
+          <td>Index data (Nifty 50, Nifty Next 50 etc.), ETF market prices, iNAV</td>
+          <td><code>nseindia.com/api/*</code></td>
+          <td>Real-time (market hours)</td>
+          <td>JSON · Free (public endpoints)</td>
+        </tr>
+        <tr>
+          <td><strong>BSE India</strong></td>
+          <td>ETF market prices, bid-ask spreads, ETF iNAV</td>
+          <td><code>bseindia.com/markets/etf</code></td>
+          <td>Real-time (market hours)</td>
+          <td>JSON · Free</td>
+        </tr>
+        <tr>
+          <td><strong>RBI DBIE</strong></td>
+          <td>91-day T-Bill yield (risk-free rate for Sharpe calculation), gilt yields</td>
+          <td><code>dbie.rbi.org.in/api/*</code></td>
+          <td>Daily</td>
+          <td>JSON · Free</td>
+        </tr>
+        <tr>
+          <td><strong>rapidapi / mfapi community</strong></td>
+          <td>Supplementary fund metadata, historical AUM data</td>
+          <td>Various open community endpoints</td>
+          <td>Monthly</td>
+          <td>JSON · Free tier</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout amber" data-tag="Data Pipeline Note">
+      AMFI monthly portfolio PDFs require parsing (pdfminer / camelot). Build a scheduled parser that runs on the 10th of each month to extract holdings, credit ratings, and sector allocations into a structured database. This is the most engineering-intensive data task.
+    </div>
+
+    <h3>Data Pipeline Architecture</h3>
+    <ul class="feat">
+      <li><strong>NAV Ingestion:</strong> Cron job at 6:30 PM IST daily — fetch mfapi.in + AMFI NAV file, parse, store in PostgreSQL time-series table</li>
+      <li><strong>Index Data:</strong> NSE/BSE API polling during market hours for ETF iNAV and price; EOD snapshot stored</li>
+      <li><strong>Portfolio Holdings:</strong> Monthly PDF parser + structured storage; diff-detection to flag significant allocation changes</li>
+      <li><strong>Metric Computation:</strong> Pre-compute all metrics (Sharpe, Sortino, Tracking Error etc.) nightly via batch job; cache results in Redis</li>
+      <li><strong>Stale Data Warning:</strong> Any metric older than 24 hours shown with a ⚠ indicator in the UI</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 09 TECH STACK -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">09 · TECH STACK & ARCHITECTURE</span><span class="sec-rule"></span></div>
+    <h2>Recommended Build Approach</h2>
+
+    <div class="callout teal" data-tag="Philosophy">
+      Keep it lean. A small team can build this. The complexity is in the metric computation layer and data parsing — not in the frontend or auth.
+    </div>
+
+    <h3>Frontend</h3>
+    <ul class="feat">
+      <li><strong>Next.js 14</strong> — App Router for SSR/SSG; fast page loads critical for SEO on fund pages</li>
+      <li><strong>Recharts or Nivo</strong> — NAV charts, rolling return overlays, scatter plots</li>
+      <li><strong>TanStack Table</strong> — Sortable, filterable metric comparison tables</li>
+      <li>Tailwind CSS — utility styling; no custom CSS framework overhead</li>
+    </ul>
+
+    <h3>Backend & Data</h3>
+    <ul class="feat">
+      <li><strong>PostgreSQL</strong> — NAV time-series (TimescaleDB extension recommended for performance)</li>
+      <li><strong>Redis</strong> — Cache computed metrics; invalidate on daily NAV update</li>
+      <li><strong>Python workers</strong> — Pandas + NumPy for metric computation (Sharpe, Sortino, Tracking Error, rolling returns)</li>
+      <li><strong>FastAPI</strong> — Internal metric computation API consumed by Next.js backend</li>
+      <li><strong>Celery + Redis</strong> — Async task queue for nightly batch jobs</li>
+    </ul>
+
+    <h3>Infrastructure</h3>
+    <ul class="feat">
+      <li><strong>AWS ap-south-1 (Mumbai)</strong> — All data stored in India; RBI data localisation compliance</li>
+      <li><strong>Vercel</strong> — Next.js frontend hosting with edge caching</li>
+      <li><strong>GitHub Actions</strong> — CI/CD pipeline; automated data pipeline tests</li>
+      <li>Total infra cost at launch: ~₹8,000–15,000/month</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 10 SUCCESS METRICS -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">10 · SUCCESS METRICS</span><span class="sec-rule"></span></div>
+    <h2>How We Know It's Working</h2>
+
+    <div class="okr-grid">
+      <div class="okr-card">
+        <div class="okr-val">50K</div>
+        <div class="okr-key">MAU · 6 months</div>
+        <div class="okr-target">Target post-launch</div>
+      </div>
+      <div class="okr-card">
+        <div class="okr-val">4+</div>
+        <div class="okr-key">Avg pages / session</div>
+        <div class="okr-target">Indicates deep engagement</div>
+      </div>
+      <div class="okr-card">
+        <div class="okr-val">&lt;2s</div>
+        <div class="okr-key">Page load (P95)</div>
+        <div class="okr-target">Comparison table render</div>
+      </div>
+      <div class="okr-card">
+        <div class="okr-val">35%</div>
+        <div class="okr-key">D30 Retention</div>
+        <div class="okr-target">Users returning in 30 days</div>
+      </div>
+      <div class="okr-card">
+        <div class="okr-val">99.9%</div>
+        <div class="okr-key">NAV Data SLA</div>
+        <div class="okr-target">Updated by 7 PM IST daily</div>
+      </div>
+      <div class="okr-card">
+        <div class="okr-val">&gt;50</div>
+        <div class="okr-key">NPS Score</div>
+        <div class="okr-target">12 months post-launch</div>
+      </div>
+    </div>
+
+    <h3>Qualitative Success Indicators</h3>
+    <ul class="feat">
+      <li>Users cite specific metrics (not just returns) when discussing fund choices in community forums</li>
+      <li>Debt and index fund pages see comparable traffic to equity pages — indicating coverage depth is valued</li>
+      <li>Zero SEBI or AMFI compliance complaints related to platform content</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 11 RISKS -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">11 · RISKS & MITIGATIONS</span><span class="sec-rule"></span></div>
+    <h2>Known Risks</h2>
+
+    <div class="risk-grid">
+      <div class="risk-item r1">
+        <div class="risk-title">API Availability (mfapi.in)</div>
+        <p class="risk-desc">mfapi.in is a community-maintained free service. It may have downtime or be discontinued.</p>
+        <div class="risk-mit">✓ Maintain a parallel direct AMFI NAV file parser as fallback. Self-host historical NAV data once ingested.</div>
+      </div>
+      <div class="risk-item r1">
+        <div class="risk-title">NSE/BSE Scraping ToS</div>
+        <p class="risk-desc">Public NSE/BSE endpoints may restrict automated access or change structure without notice.</p>
+        <div class="risk-mit">✓ Store EOD snapshots. For ETF iNAV, use publicly available NSE ETF page data. Monitor for changes weekly.</div>
+      </div>
+      <div class="risk-item r2">
+        <div class="risk-title">Perceived as Investment Advice</div>
+        <p class="risk-desc">Green/red colour coding on metrics may be interpreted as a buy/sell signal by users or regulators.</p>
+        <div class="risk-mit">✓ Persistent disclaimer on every comparison. Colour = relative rank within compared set only. Legal review of UI copy pre-launch.</div>
+      </div>
+      <div class="risk-item r2">
+        <div class="risk-title">AMFI PDF Format Changes</div>
+        <p class="risk-desc">Monthly portfolio disclosures are PDFs — format changes break parsers.</p>
+        <div class="risk-mit">✓ Parser health checks with alerting. Manual backup parse process. Community data sources as secondary.</div>
+      </div>
+      <div class="risk-item r3">
+        <div class="risk-title">Metric Computation Errors</div>
+        <p class="risk-desc">Incorrect Sharpe or Tracking Error values could mislead users and damage credibility.</p>
+        <div class="risk-mit">✓ Cross-validate computed metrics against Value Research and Morningstar India values at launch. Automated regression tests on metric computation functions.</div>
+      </div>
+      <div class="risk-item r4">
+        <div class="risk-title">Competitive Response</div>
+        <p class="risk-desc">Groww or Zerodha could replicate category-specific metrics relatively quickly.</p>
+        <div class="risk-mit">✓ Moat is depth and speed — cover debt/index/FoF categories that competitors deprioritise. Build community around platform first.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 12 ROADMAP -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">12 · ROADMAP</span><span class="sec-rule"></span></div>
+    <h2>Build Phases</h2>
+
+    <div class="timeline">
+      <div class="tl-item">
+        <div class="tl-label">Phase 1<br>Weeks 1–8<br>MVP</div>
+        <div class="tl-box">
+          <div class="tl-phase">// Phase 1 · Foundation</div>
+          <div class="tl-title">Fund Discovery + Equity Comparison</div>
+          <ul class="tl-items">
+            <li>AMFI data ingestion pipeline (mfapi.in + NAV file)</li>
+            <li>Fund search and filter (category, AMC, TER, AUM)</li>
+            <li>Fund detail page — NAV chart + universal metrics</li>
+            <li>Equity fund comparison (up to 5 funds) — Sharpe, Sortino, Alpha, Max Drawdown, Rolling Returns</li>
+            <li>Direct vs Regular expense drag calculator</li>
+            <li>Basic SIP corpus calculator</li>
+            <li>Persistent comparison disclaimer UI pattern</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-label">Phase 2<br>Weeks 9–16<br>Debt & Index</div>
+        <div class="tl-box">
+          <div class="tl-phase">// Phase 2 · Debt & Passive</div>
+          <div class="tl-title">Debt Fund Metrics + Index/ETF Analytics</div>
+          <ul class="tl-items">
+            <li>AMFI monthly portfolio PDF parser — credit ratings, YTM, duration</li>
+            <li>Debt fund comparator — YTM, Modified Duration, Credit Quality</li>
+            <li>Index fund tracker comparison — Tracking Error, Tracking Difference</li>
+            <li>ETF premium/discount to iNAV panel (NSE/BSE data)</li>
+            <li>Category Explorer page — risk-return scatter plot</li>
+            <li>RBI DBIE integration for T-Bill yield (Sharpe computation)</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-label">Phase 3<br>Weeks 17–22<br>Hybrid & FoF</div>
+        <div class="tl-box">
+          <div class="tl-phase">// Phase 3 · Complete Coverage</div>
+          <div class="tl-title">Hybrid, ELSS, FoF + Portfolio Overlap</div>
+          <ul class="tl-items">
+            <li>Hybrid fund equity-debt allocation history chart</li>
+            <li>ELSS rolling 3Y return comparison + 80C tax benefit display</li>
+            <li>FoF total cost calculator (underlying TER + FoF TER)</li>
+            <li>Holdings overlap matrix across compared funds</li>
+            <li>Fund comparison PDF export</li>
+            <li>Plain-language metric explainer tooltips for all metrics</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="tl-item">
+        <div class="tl-label">Phase 4<br>Weeks 23–28<br>Polish</div>
+        <div class="tl-box">
+          <div class="tl-phase">// Phase 4 · Growth & Mobile</div>
+          <div class="tl-title">Mobile App + Advanced Tools</div>
+          <ul class="tl-items">
+            <li>React Native mobile app (iOS + Android)</li>
+            <li>Watchlist — save funds for periodic review</li>
+            <li>NAV change alerts (daily email / push notification)</li>
+            <li>TER drag visualiser over 10/15/20 year horizons</li>
+            <li>SEO-optimised fund pages for organic discovery</li>
+            <li>Hindi UI localisation</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 13 COMPETITIVE LANDSCAPE -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">13 · COMPETITIVE LANDSCAPE</span><span class="sec-rule"></span></div>
+    <h2>Where FundLens Fits</h2>
+    <p>India's mutual fund comparison space has established players, but none offer category-specific metric depth across all SEBI categories. FundLens differentiates on analytical depth, not transactions.</p>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Capability</th>
+          <th>FundLens</th>
+          <th>Value Research</th>
+          <th>Morningstar India</th>
+          <th>Groww / ET Money</th>
+          <th>Kuvera</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Category-specific metrics</td>
+          <td><strong>✅ Deep</strong></td>
+          <td>Partial</td>
+          <td>Partial</td>
+          <td>❌ Basic</td>
+          <td>❌ Basic</td>
+        </tr>
+        <tr>
+          <td>Debt fund deep analytics (YTM, Duration, Credit)</td>
+          <td><strong>✅ Full</strong></td>
+          <td>✅</td>
+          <td>✅</td>
+          <td>❌</td>
+          <td>❌</td>
+        </tr>
+        <tr>
+          <td>Index/ETF: Tracking Error, iNAV, Impact Cost</td>
+          <td><strong>✅ Full</strong></td>
+          <td>Limited</td>
+          <td>Partial</td>
+          <td>❌</td>
+          <td>❌</td>
+        </tr>
+        <tr>
+          <td>Zero investment advice / ratings</td>
+          <td><strong>✅ By design</strong></td>
+          <td>❌ Star ratings</td>
+          <td>❌ Star ratings</td>
+          <td>❌ Recommendations</td>
+          <td>❌ Recommendations</td>
+        </tr>
+        <tr>
+          <td>100% open/free data</td>
+          <td><strong>✅</strong></td>
+          <td>❌ Proprietary</td>
+          <td>❌ Proprietary</td>
+          <td>❌</td>
+          <td>❌</td>
+        </tr>
+        <tr>
+          <td>Transaction capability</td>
+          <td>❌ By design</td>
+          <td>❌</td>
+          <td>❌</td>
+          <td>✅</td>
+          <td>✅</td>
+        </tr>
+        <tr>
+          <td>Portfolio overlap analysis</td>
+          <td><strong>✅</strong></td>
+          <td>❌</td>
+          <td>❌</td>
+          <td>❌</td>
+          <td>❌</td>
+        </tr>
+        <tr>
+          <td>All 36+ SEBI sub-categories</td>
+          <td><strong>✅</strong></td>
+          <td>Partial</td>
+          <td>Partial</td>
+          <td>Popular only</td>
+          <td>Popular only</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="callout ink" data-tag="Strategic Moat">
+      FundLens doesn't compete with transaction platforms. It competes with the "research step" that happens before an investor opens Groww, Zerodha, or Kuvera. The moat is depth across debt, index, and hybrid categories that transaction-first platforms deprioritise.
+    </div>
+
+    <h3>Key Competitive Risks</h3>
+    <ul class="feat">
+      <li><strong>Value Research & Morningstar</strong> have brand trust and 20+ years of data — FundLens counters with modern UX, open data transparency, and category-aware comparison</li>
+      <li><strong>Groww / Zerodha Coin</strong> could replicate metrics overnight — but their incentive is transactions, not analytical depth</li>
+      <li><strong>AI-first startups</strong> may emerge with LLM-powered fund analysis — FundLens stays data-first, opinion-free</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 14 BUSINESS MODEL -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">14 · BUSINESS MODEL & MONETIZATION</span><span class="sec-rule"></span></div>
+    <h2>How FundLens Sustains Itself</h2>
+
+    <div class="callout teal" data-tag="Principle">
+      Revenue sources must never compromise the "zero advice" promise. No affiliate commissions that incentivise pushing specific funds. No pay-to-rank schemes.
+    </div>
+
+    <h3>Revenue Streams</h3>
+    <div class="risk-grid">
+      <div class="risk-item r3">
+        <div class="risk-title">Contextual Advertising (Primary · Phase 2+)</div>
+        <p class="risk-desc">Non-intrusive display ads from financial services (brokerages, insurance, banking) on fund detail and comparison pages. No pop-ups. No interstitials.</p>
+        <div class="risk-mit">Target: ₹3–5 RPM on 500K monthly pageviews = ₹1.5–2.5L/month at scale</div>
+      </div>
+      <div class="risk-item r3">
+        <div class="risk-title">FundLens Pro (Freemium · Phase 3+)</div>
+        <p class="risk-desc">Premium tier at ₹199/month or ₹1,499/year offering: PDF export, comparison history, advanced rolling return windows (custom date ranges), API access for developers, priority data freshness (real-time vs 6:30 PM batch).</p>
+        <div class="risk-mit">Target: 2% conversion of 50K MAU = 1,000 subscribers = ₹1.5–2L/month</div>
+      </div>
+      <div class="risk-item r2">
+        <div class="risk-title">Data API for Fintechs (Phase 4+)</div>
+        <p class="risk-desc">RESTful API offering computed metrics (Sharpe, Sortino, Tracking Error) for fintech apps and robo-advisors. Tiered pricing by API call volume.</p>
+        <div class="risk-mit">Pricing: Free tier (100 calls/day) → ₹4,999/month (10K calls/day) → Enterprise</div>
+      </div>
+      <div class="risk-item r2">
+        <div class="risk-title">White-label Reports for RIAs (Phase 4+)</div>
+        <p class="risk-desc">Branded comparison reports for SEBI-registered Investment Advisers and distributors who need compliant data presentations for client meetings.</p>
+        <div class="risk-mit">Target: ₹999/month per adviser · 100 advisers = ₹1L/month</div>
+      </div>
+    </div>
+
+    <h3>Unit Economics (Target at 50K MAU)</h3>
+    <div class="okr-grid">
+      <div class="okr-card">
+        <div class="okr-val">₹35K</div>
+        <div class="okr-key">Monthly Infra Cost</div>
+        <div class="okr-target">AWS + Vercel + Redis</div>
+      </div>
+      <div class="okr-card">
+        <div class="okr-val">₹0.70</div>
+        <div class="okr-key">Cost per MAU</div>
+        <div class="okr-target">Infra only</div>
+      </div>
+      <div class="okr-card">
+        <div class="okr-val">₹3–8</div>
+        <div class="okr-key">Revenue per MAU</div>
+        <div class="okr-target">Blended (ads + pro)</div>
+      </div>
+      <div class="okr-card">
+        <div class="okr-val">Month 8</div>
+        <div class="okr-key">Break-even Target</div>
+        <div class="okr-target">Post-launch</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 15 AUTH & PRIVACY -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">15 · AUTHENTICATION & DATA PRIVACY</span><span class="sec-rule"></span></div>
+    <h2>User Accounts & Compliance</h2>
+
+    <h3>Authentication Strategy</h3>
+    <ul class="feat">
+      <li><strong>Anonymous-first:</strong> All comparison, search, and fund detail features work without login — zero friction for first-time visitors</li>
+      <li><strong>Account optional:</strong> Login required only for Watchlist, NAV alerts, saved comparisons, and Pro features</li>
+      <li><strong>OAuth 2.0:</strong> Google Sign-In and Apple Sign-In as primary login methods — no email/password management overhead</li>
+      <li><strong>Phone OTP (fallback):</strong> For users without Google/Apple accounts — especially Tier 2/3 city users</li>
+      <li><strong>Session management:</strong> JWT tokens with 7-day refresh; cookie-based for web, secure storage for mobile</li>
+    </ul>
+
+    <h3>Data Stored Per User</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Data Type</th>
+          <th>Purpose</th>
+          <th>Retention</th>
+          <th>Shareable</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Email / Phone</td>
+          <td>Account identity + NAV alerts</td>
+          <td>Until account deletion</td>
+          <td>Never</td>
+        </tr>
+        <tr>
+          <td>Watchlist fund codes</td>
+          <td>Saved funds for monitoring</td>
+          <td>Until removed by user</td>
+          <td>Never</td>
+        </tr>
+        <tr>
+          <td>Comparison history</td>
+          <td>Resume past comparisons</td>
+          <td>90 days rolling</td>
+          <td>Never</td>
+        </tr>
+        <tr>
+          <td>Alert preferences</td>
+          <td>NAV change notification settings</td>
+          <td>Until modified</td>
+          <td>Never</td>
+        </tr>
+        <tr>
+          <td>Usage analytics</td>
+          <td>Product improvement (anonymised)</td>
+          <td>24 months</td>
+          <td>Aggregated only</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>Privacy & Compliance</h3>
+    <div class="callout rose" data-tag="Regulatory Compliance">
+      FundLens does not collect financial data, portfolio holdings, or transaction history of users. No PAN, Aadhaar, or bank details are ever stored. This significantly reduces compliance burden.
+    </div>
+    <ul class="feat">
+      <li><strong>DPDPA 2023 (India):</strong> Consent-first data collection; clear privacy policy; user right to delete account and all associated data within 72 hours</li>
+      <li><strong>Data localisation:</strong> All user data stored in AWS ap-south-1 (Mumbai) — no cross-border data transfer</li>
+      <li><strong>Cookie consent:</strong> Banner with granular opt-in for analytics cookies; functional cookies exempt</li>
+      <li><strong>Privacy policy:</strong> Plain-language privacy policy accessible from every page footer</li>
+      <li><strong>Data breach protocol:</strong> Notify affected users within 72 hours per DPDPA requirements; CERT-In notification as required</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 16 ACCESSIBILITY -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">16 · ACCESSIBILITY</span><span class="sec-rule"></span></div>
+    <h2>Inclusive by Design</h2>
+    <p>Financial tools must be accessible to all investors regardless of ability. FundLens targets <strong>WCAG 2.1 Level AA</strong> compliance at launch.</p>
+
+    <h3>Visual Accessibility</h3>
+    <ul class="feat">
+      <li><strong>Colour-blind safe palette:</strong> Green/amber/red metric scoring supplemented with icons (▲ ● ▼) and text labels — never colour alone</li>
+      <li><strong>High contrast mode:</strong> Toggle for increased contrast ratios (minimum 7:1 for body text, 4.5:1 for large text)</li>
+      <li><strong>Font scaling:</strong> All text uses rem/em units; supports browser zoom up to 200% without layout breaking</li>
+      <li><strong>Chart accessibility:</strong> All charts include data table alternatives accessible via screen reader; chart colours use patterns in addition to colour</li>
+    </ul>
+
+    <h3>Motor & Keyboard Accessibility</h3>
+    <ul class="feat">
+      <li><strong>Full keyboard navigation:</strong> Tab order follows logical reading sequence; visible focus indicators on all interactive elements</li>
+      <li><strong>Skip navigation links:</strong> "Skip to main content" and "Skip to comparison" links for keyboard users</li>
+      <li><strong>Touch targets:</strong> Minimum 44×44px touch targets on mobile for all buttons and links</li>
+      <li><strong>No time-dependent actions:</strong> No auto-advancing carousels or timed tooltips that disappear</li>
+    </ul>
+
+    <h3>Screen Reader & Assistive Technology</h3>
+    <ul class="feat">
+      <li><strong>Semantic HTML:</strong> Proper use of headings, landmarks, tables, and ARIA attributes throughout</li>
+      <li><strong>Comparison tables:</strong> ARIA labels on all table headers; row/column context announced for each cell</li>
+      <li><strong>Chart descriptions:</strong> aria-label with summary statistics for every chart (e.g., "NAV chart showing 42% growth over 3 years")</li>
+      <li><strong>Live regions:</strong> Dynamic content updates (search results, filter changes) announced via aria-live regions</li>
+      <li><strong>Alt text:</strong> All non-decorative images have descriptive alt text</li>
+    </ul>
+
+    <h3>Language & Cognitive Accessibility</h3>
+    <ul class="feat">
+      <li><strong>Plain language:</strong> All metric explanations written at 8th-grade reading level (Flesch-Kincaid score > 60)</li>
+      <li><strong>Consistent navigation:</strong> Same layout pattern across all pages; predictable behaviour for all interactions</li>
+      <li><strong>Error prevention:</strong> Confirmation prompts for destructive actions (removing from watchlist, clearing comparison)</li>
+      <li><strong>Hindi localisation (Phase 4):</strong> Full UI translation with right-to-left layout support where needed</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 17 NON-FUNCTIONAL REQUIREMENTS -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">17 · NON-FUNCTIONAL REQUIREMENTS</span><span class="sec-rule"></span></div>
+    <h2>Performance, Security & Reliability</h2>
+
+    <h3>Performance</h3>
+    <table>
+      <thead>
+        <tr>
+          <th>Metric</th>
+          <th>Target</th>
+          <th>Measurement</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Page load (P95)</td>
+          <td>&lt; 2 seconds</td>
+          <td>Lighthouse / Web Vitals</td>
+        </tr>
+        <tr>
+          <td>LCP (Largest Contentful Paint)</td>
+          <td>&lt; 2.5 seconds</td>
+          <td>Core Web Vitals</td>
+        </tr>
+        <tr>
+          <td>FID (First Input Delay)</td>
+          <td>&lt; 100ms</td>
+          <td>Core Web Vitals</td>
+        </tr>
+        <tr>
+          <td>CLS (Cumulative Layout Shift)</td>
+          <td>&lt; 0.1</td>
+          <td>Core Web Vitals</td>
+        </tr>
+        <tr>
+          <td>API response time (P95)</td>
+          <td>&lt; 300ms</td>
+          <td>FastAPI endpoint latency</td>
+        </tr>
+        <tr>
+          <td>Comparison table render (5 funds)</td>
+          <td>&lt; 1 second</td>
+          <td>Client-side measurement</td>
+        </tr>
+        <tr>
+          <td>Search autocomplete</td>
+          <td>&lt; 150ms</td>
+          <td>Debounced, cached results</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>Scalability</h3>
+    <ul class="feat">
+      <li><strong>Concurrent users:</strong> Support 5,000 concurrent users at launch; horizontal scaling to 25,000 via Vercel edge + auto-scaling API containers</li>
+      <li><strong>Database:</strong> PostgreSQL read replicas for query-heavy comparison workloads; TimescaleDB hypertable partitioning for NAV time-series (partition by month)</li>
+      <li><strong>CDN:</strong> Static assets and pre-rendered fund pages served via Vercel Edge Network; cache invalidation on daily NAV update</li>
+      <li><strong>API rate limiting:</strong> 60 requests/minute for anonymous users; 300/minute for authenticated; 1,000/minute for Pro API tier</li>
+    </ul>
+
+    <h3>Availability & Reliability</h3>
+    <ul class="feat">
+      <li><strong>Uptime SLA:</strong> 99.9% (≈ 8.7 hours downtime/year maximum)</li>
+      <li><strong>Scheduled maintenance:</strong> Sunday 2–4 AM IST window (pre-announced 48 hours in advance)</li>
+      <li><strong>Disaster recovery:</strong> RPO (Recovery Point Objective) of 1 hour; RTO (Recovery Time Objective) of 4 hours</li>
+      <li><strong>Database backups:</strong> Automated daily snapshots to S3; point-in-time recovery enabled with 7-day retention</li>
+      <li><strong>Multi-AZ deployment:</strong> PostgreSQL and Redis deployed across 2 availability zones in ap-south-1</li>
+    </ul>
+
+    <h3>Security</h3>
+    <ul class="feat">
+      <li><strong>HTTPS everywhere:</strong> TLS 1.3 enforced; HSTS header with 1-year max-age</li>
+      <li><strong>Input sanitisation:</strong> All user inputs sanitised against XSS and SQL injection; parameterised queries only</li>
+      <li><strong>DDoS protection:</strong> Cloudflare or AWS Shield at Vercel edge; rate limiting at API gateway level</li>
+      <li><strong>Dependency scanning:</strong> Automated Dependabot / Snyk scans on every PR; no known critical CVEs in production</li>
+      <li><strong>Secrets management:</strong> AWS Secrets Manager for API keys and database credentials; never in source code or env files committed to Git</li>
+      <li><strong>CSP headers:</strong> Content Security Policy restricting script sources; no inline scripts in production</li>
+    </ul>
+
+    <h3>Monitoring & Alerting</h3>
+    <ul class="feat">
+      <li><strong>APM:</strong> Datadog or New Relic for backend performance monitoring; Vercel Analytics for frontend</li>
+      <li><strong>Error tracking:</strong> Sentry for frontend and backend exception tracking with source maps</li>
+      <li><strong>Uptime monitoring:</strong> External ping check every 60 seconds (UptimeRobot / Better Uptime); PagerDuty integration for on-call alerts</li>
+      <li><strong>Data pipeline health:</strong> Custom dashboard tracking NAV ingestion success rate, PDF parser status, metric computation job completion</li>
+      <li><strong>Log aggregation:</strong> Structured JSON logs to CloudWatch / Datadog Logs; 30-day retention</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- 18 TESTING STRATEGY -->
+  <div class="section">
+    <div class="sec-header"><span class="sec-num">18 · TESTING STRATEGY</span><span class="sec-rule"></span></div>
+    <h2>Quality Assurance Plan</h2>
+
+    <div class="callout amber" data-tag="Critical">
+      Metric computation accuracy is the single highest-risk area. Incorrect Sharpe Ratios or Tracking Error values erode trust permanently. Testing here is non-negotiable.
+    </div>
+
+    <h3>Unit Tests — Metric Computation</h3>
+    <ul class="feat">
+      <li>Sharpe Ratio computation validated against known test vectors (historical Nifty 50 data with known risk-free rate)</li>
+      <li>Sortino Ratio, Alpha, Beta, Max Drawdown — each with 5+ test cases covering edge conditions (negative returns, zero volatility, single data point)</li>
+      <li>Tracking Error and Tracking Difference — cross-validated against published values from Value Research for 3 popular index funds</li>
+      <li>YTM, Modified Duration, Credit Quality Score — validated against AMFI factsheet data</li>
+      <li>Rolling return windows — boundary tests for short-history funds (< 1Y, < 3Y)</li>
+      <li><strong>Target:</strong> 95%+ code coverage on all metric computation modules</li>
+    </ul>
+
+    <h3>Integration Tests — Data Pipeline</h3>
+    <ul class="feat">
+      <li>AMFI NAV file parser tested with 10 historical snapshots covering format variations</li>
+      <li>mfapi.in API response parsing with mocked and live endpoint testing</li>
+      <li>AMFI monthly portfolio PDF parser tested with 20+ real PDFs across different AMCs (each AMC has different formatting)</li>
+      <li>NSE/BSE data extraction tested with real-time and cached responses</li>
+      <li>End-to-end pipeline test: Raw NAV data → computed metrics → API response → UI display</li>
+    </ul>
+
+    <h3>End-to-End Tests — User Flows</h3>
+    <ul class="feat">
+      <li>Search → Fund Detail → Add to Compare → Compare 3 funds → Export PDF</li>
+      <li>Category Explorer → Filter by sub-category → Sort by metric → Fund Detail</li>
+      <li>SIP Calculator → input validation → result accuracy verification</li>
+      <li>Watchlist → add/remove fund → NAV alert configuration → alert delivery</li>
+      <li><strong>Tool:</strong> Playwright for browser automation; running in CI on every PR</li>
+    </ul>
+
+    <h3>Visual Regression Tests</h3>
+    <ul class="feat">
+      <li>Comparison table layout across 2/3/4/5 fund combinations</li>
+      <li>NAV chart rendering at all timeframes (1M through Max)</li>
+      <li>Responsive layout at 360px, 768px, 1024px, 1440px breakpoints</li>
+      <li><strong>Tool:</strong> Percy or Chromatic for visual diff detection</li>
+    </ul>
+
+    <h3>Performance & Load Tests</h3>
+    <ul class="feat">
+      <li>API load test: 500 concurrent comparison requests — P95 response &lt; 300ms</li>
+      <li>Search autocomplete under load: 1,000 concurrent queries — P95 &lt; 150ms</li>
+      <li>Fund detail page with full metric computation: cold cache vs warm cache benchmarks</li>
+      <li>Database query performance: comparison query with 5 funds across 10Y NAV data &lt; 200ms</li>
+      <li><strong>Tool:</strong> k6 or Artillery for load testing; run monthly and before major releases</li>
+    </ul>
+
+    <h3>Security Testing</h3>
+    <ul class="feat">
+      <li>OWASP Top 10 checklist verified before launch</li>
+      <li>Automated SAST (static analysis) via Semgrep on every PR</li>
+      <li>Quarterly penetration testing (manual or via third-party audit)</li>
+      <li>Dependency vulnerability scanning via Snyk/Dependabot — zero critical CVEs policy</li>
+    </ul>
+  </div>
+
+  <div class="sep">· · ·</div>
+
+  <!-- LEGAL NOTE -->
+  <div class="callout rose" data-tag="Legal Disclaimer (Display in App)">
+    Mutual Fund investments are subject to market risks. FundLens displays publicly available data from AMFI, NSE, and BSE for informational and comparison purposes only. Nothing on this platform constitutes investment advice, a recommendation to buy or sell any security, or a solicitation of any offer. Past performance is not indicative of future returns. Please read all scheme-related documents carefully before investing. FundLens is not registered as a Research Analyst or Investment Adviser under SEBI regulations.
+  </div>
+
+</div>
+
+<!-- FOOTER -->
+<div class="doc-footer">
+  <span>FUNDLENS · PRD v2.0 · MARCH 2026</span>
+  <span>COMPARISON PLATFORM — NO TRANSACTIONS — NO INVESTMENT ADVICE</span>
+  <span>DATA SOURCES: AMFI · MFAPI.IN · NSE · BSE · RBI DBIE</span>
+</div>
+
+</body>
+</html>

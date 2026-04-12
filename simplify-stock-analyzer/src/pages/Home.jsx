@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, memo } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion'; // eslint-disable-line no-unused-vars
 import {
@@ -100,7 +100,7 @@ const SEARCH_TYPES = [
 ];
 
 // ── Stock Mover Row ──────────────────────────────────────────────────────────
-function StockRow({ stock, onClick }) {
+const StockRow = memo(function StockRow({ stock, onClick }) {
     const changePositive = parseFloat(stock.change) >= 0;
     return (
         <button onClick={onClick}
@@ -121,11 +121,12 @@ function StockRow({ stock, onClick }) {
             </div>
         </button>
     );
-}
+});
 
 // ── Module Quick-Access Cards ─────────────────────────────────────────────────
 const MODULE_CARDS = [
     { to: '/screener', icon: Sliders, label: 'Screener', desc: 'Filter stocks by fundamentals', color: 'text-accent-purple', bg: 'bg-accent-purple/10 border-accent-purple/20' },
+    { to: '/compare-etf', icon: BarChart3, label: 'ETF Compare', desc: 'Compare up to 4 ETFs side-by-side', color: 'text-accent-green', bg: 'bg-accent-green/10 border-accent-green/20' },
     { to: '/ipo', icon: Calendar, label: 'IPO Center', desc: 'Open, upcoming & closed IPOs', color: 'text-accent-orange', bg: 'bg-accent-orange/10 border-accent-orange/20' },
     { to: '/fno', icon: Activity, label: 'F&O Insights', desc: 'OI, PCR & FnO movers', color: 'text-accent-cyan', bg: 'bg-accent-cyan/10 border-accent-cyan/20' },
     { to: '/portfolio', icon: Briefcase, label: 'Portfolio', desc: 'Your holdings & P&L', color: 'text-accent-yellow', bg: 'bg-accent-yellow/10 border-accent-yellow/20' },
@@ -414,7 +415,7 @@ export default function Home() {
                             })()}
                         </div>
                     </motion.div>
-                )}                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-10">
+                )}                <div className="grid grid-cols-2 md:grid-cols-5 gap-3 mb-10">
                     {MODULE_CARDS.map(({ to, icon: Icon, label, desc, color, bg }) => ( // eslint-disable-line no-unused-vars
                         <Link
                             key={to}

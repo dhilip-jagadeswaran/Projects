@@ -29,6 +29,19 @@ export function AuthProvider({ children }) {
                     localStorage.removeItem('simplify_user');
                 }
             }
+            // Dev mode: auto-login with mock admin user for local testing
+            if (!localStorage.getItem('simplify_user') && import.meta.env.DEV) {
+                const mockUser = {
+                    name: 'Dev User',
+                    email: 'dhilipjagadeswaran1804@gmail.com',
+                    picture: '',
+                    sub: 'dev-mock-user',
+                    exp: Math.floor(Date.now() / 1000) + 86400 * 30, // 30 days
+                    token: 'dev-mock-token',
+                };
+                setUser(mockUser);
+                localStorage.setItem('simplify_user', JSON.stringify(mockUser));
+            }
         } catch {
             localStorage.removeItem('simplify_user');
         }

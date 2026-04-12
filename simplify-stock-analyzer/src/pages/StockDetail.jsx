@@ -9,6 +9,7 @@ import LearnTooltip from '../components/ui/LearnTooltip';
 import { calculateFundamentalScore } from '../engine/fundamentalScorer';
 import { calculateTechnicalScore } from '../engine/technicalScorer';
 import { combineInsights } from '../engine/insightCombiner';
+import { calculateGrahamFairValue } from '../engine/fairValueCalculator';
 import { getFundamentals, getPatterns, getLtp, resolveInstrument, getEtfTechnicals, getYahooTechnicals, getNseQuote, getStockNews, getNseEtfInfo, getNseInav, getNseIndexInfo, getNseIndexConstituents, getNseTradeInfo, getNseCorporateInfo, peekCache } from '../services/growwService';
 
 const subScoreIcons = {
@@ -91,7 +92,7 @@ function StockNewsSection({ symbol, companyName }) {
                         <a key={i} href={item.link} target="_blank" rel="noopener noreferrer"
                             className="flex gap-3 py-3 group hover:bg-bg-card-hover rounded-lg px-2 -mx-2 transition-colors">
                             {item.thumbnail ? (
-                                <img src={item.thumbnail} alt="" className="w-16 h-16 rounded-lg object-cover flex-shrink-0 bg-bg-card" />
+                                <img src={item.thumbnail} alt="" loading="lazy" className="w-16 h-16 rounded-lg object-cover flex-shrink-0 bg-bg-card" />
                             ) : (
                                 <div className="w-16 h-16 rounded-lg flex-shrink-0 bg-bg-card-hover flex items-center justify-center">
                                     <Newspaper className="w-6 h-6 text-text-muted" />
@@ -127,7 +128,7 @@ const CHART_RANGES = [
     { label: 'All', range: 'max' },
 ];
 
-function EtfPriceChart({ candles: initialCandles, symbol, exchange = 'NSE', valuationMetrics }) {
+function EtfPriceChart({ candles: initialCandles, symbol, exchange = 'NSE', valuationMetrics, initialSource }) {
     // ── ALL HOOKS AT TOP ──
     const [selectedRange, setSelectedRange] = useState('3M');
     const [chartMode, setChartMode] = useState('price'); // 'price' | 'pe' | 'pb'
@@ -135,6 +136,7 @@ function EtfPriceChart({ candles: initialCandles, symbol, exchange = 'NSE', valu
     const [candles, setCandles] = useState(initialCandles || []);
     const [fetching, setFetching] = useState(false);
     const [hover, setHover] = useState(null);
+    const [chartSource, setChartSource] = useState(initialSource || 'groww');
     const svgRef = useRef(null);
 
     // Drag-to-select state
@@ -172,12 +174,12 @@ function EtfPriceChart({ candles: initialCandles, symbol, exchange = 'NSE', valu
     }
 
     useEffect(() => {
-        if (selectedRange === '3M') return;
+        if (selectedRange === '3M') { setChartSource(initialSource || 'groww'); return; }
         const range = CHART_RANGES.find(r => r.label === selectedRange)?.range || '3mo';
         fetch(`/api/chart-candles?symbol=${encodeURIComponent(symbol)}&exchange=${exchange}&range=${range}`, {
             signal: AbortSignal.timeout(15000),
         }).then(r => r.json()).then(d => {
-            if (d.success && d.candles?.length > 0) setCandles(d.candles);
+            if (d.success && d.candles?.length > 0) { setCandles(d.candles); setChartSource(d.source || 'groww'); }
         }).catch(() => { }).finally(() => setFetching(false));
     }, [selectedRange, symbol]); // eslint-disable-line
 
@@ -223,12 +225,12 @@ function EtfPriceChart({ candles: initialCandles, symbol, exchange = 'NSE', valu
     // Candle body width — tighter for more candles
     const candleBodyW = Math.max(1.5, Math.min(8, (W - PAD.left - PAD.right) / candles.length * 0.6));
 
-    const pts = hasData ? plotValues.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ') : '';
-    const areaPath = hasData
+    const pts = useMemo(() => hasData ? plotValues.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ') : '', [hasData, plotValues, candles.length, minP, prRange]);
+    const areaPath = useMemo(() => hasData
         ? `M${xFor(0).toFixed(1)},${yFor(plotValues[0]).toFixed(1)} ` +
         plotValues.slice(1).map((v, i) => `L${xFor(i + 1).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ') +
         ` L${xFor(plotValues.length - 1).toFixed(1)},${(H - PAD.bottom).toFixed(1)} L${PAD.left},${(H - PAD.bottom).toFixed(1)} Z`
-        : '';
+        : '', [hasData, plotValues, candles.length, minP, prRange]);
 
     const labelIdxs = hasData ? [0, Math.floor(candles.length * 0.25), Math.floor(candles.length * 0.5), Math.floor(candles.length * 0.75), candles.length - 1] : [];
     const is1D = selectedRange === '1D';
@@ -266,15 +268,20 @@ function EtfPriceChart({ candles: initialCandles, symbol, exchange = 'NSE', valu
         e.preventDefault();
     };
 
+    const rafRef = useRef(null);
     const handleMouseMove = e => {
         if (!hasData) return;
-        const idx = getIdxFromClientX(e.clientX);
-        if (idx === null) return;
-        if (isDragging) {
-            setDragEnd(idx);
-        } else {
-            setHover({ i: idx, x: xFor(idx), y: yFor(plotValues[idx]), candle: candles[idx], val: plotValues[idx] });
-        }
+        if (rafRef.current) return; // throttle: skip if pending rAF
+        rafRef.current = requestAnimationFrame(() => {
+            rafRef.current = null;
+            const idx = getIdxFromClientX(e.clientX);
+            if (idx === null) return;
+            if (isDragging) {
+                setDragEnd(idx);
+            } else {
+                setHover({ i: idx, x: xFor(idx), y: yFor(plotValues[idx]), candle: candles[idx], val: plotValues[idx] });
+            }
+        });
     };
 
     const handleMouseUp = () => {
@@ -346,7 +353,7 @@ function EtfPriceChart({ candles: initialCandles, symbol, exchange = 'NSE', valu
                             ))}
                         </div>
                     )}
-                    <span className="text-xs font-normal text-text-muted">· Yahoo Finance</span>
+                    <span className="text-xs font-normal text-text-muted">· {chartSource === 'groww' ? 'Groww' : 'Yahoo Finance'}</span>
                     {!isDragging && !selection && hasData && chartMode === 'price' && (
                         <span className="text-[10px] text-text-muted font-normal opacity-60 hidden sm:inline">· drag to measure returns</span>
                     )}
@@ -583,6 +590,7 @@ const ROLLING_PERIODS = [
 ];
 
 function RollingReturns({ symbol, exchange = 'NSE' }) {
+    const navigate = useNavigate();
     const [period, setPeriod] = useState('1Y');
     const [candles, setCandles] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -725,6 +733,9 @@ function RollingReturns({ symbol, exchange = 'NSE' }) {
                 <h3 className="text-base font-bold text-text-highlight flex items-center gap-2">
                     <BarChart3 className="w-4 h-4 text-accent-purple" />
                     Rolling Returns
+                    <button onClick={() => navigate('/visualizer/rolling-returns')} className="ml-1 p-1 hover:bg-bg-card-hover rounded-md text-text-muted hover:text-accent-purple transition-colors" title="Learn about Rolling Returns">
+                        <Info className="w-3.5 h-3.5" />
+                    </button>
                     <span className="text-xs font-normal text-text-muted">
                         · {months > 12 ? `${annLabel} (annualized)` : `${period} absolute`}
                     </span>
@@ -872,7 +883,7 @@ function RollingReturns({ symbol, exchange = 'NSE' }) {
 }
 
 // ── ETF / Index mini-view ─────────────────────────────────────────────────────
-function EtfIndexView({ symbol, instrument, ltp, etfInd, candleData, nseEtfInfo, indexInfo }) {
+function EtfIndexView({ symbol, instrument, ltp, etfInd, candleData, nseEtfInfo, indexInfo, chartDataSource }) {
     const navigate = useNavigate();
     const price = ltp?.ltp || 0;
     const changePct = ltp?.day_change_perc ?? null;
@@ -1281,7 +1292,8 @@ function EtfIndexView({ symbol, instrument, ltp, etfInd, candleData, nseEtfInfo,
             {candleData && candleData.length > 1 && (
                 <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.03 }}>
                     <EtfPriceChart candles={candleData} symbol={symbol} exchange={instrument?.exchange || 'NSE'}
-                        valuationMetrics={indexInfo ? { pe: indexInfo.pe, pb: indexInfo.pb, divYield: indexInfo.divYield } : undefined} />
+                        valuationMetrics={indexInfo ? { pe: indexInfo.pe, pb: indexInfo.pb, divYield: indexInfo.divYield } : undefined}
+                        initialSource={chartDataSource} />
                 </motion.div>
             )}
 
@@ -1371,6 +1383,7 @@ export default function StockDetail() {
     const [etfCandleData, setEtfCandleData] = useState([]); // OHLC candles for chart
     const [stockYahooInd, setStockYahooInd] = useState(null); // Yahoo Finance indicators for stocks
     const [stockCandleData, setStockCandleData] = useState([]); // stock OHLC candles for chart
+    const [chartDataSource, setChartDataSource] = useState('groww'); // 'groww' | 'yahoo'
     const [nseQuote, setNseQuote] = useState(null); // NSE quote-equity: open/high/low/vwap/52w/volume/delivery
     const [nseEtfInfo, setNseEtfInfo] = useState(null); // NSE ETF info: iNAV, expenseRatio, 52W, returns
     const [indexInfo, setIndexInfo] = useState(null);   // NSE Index info: P/E, P/B, Div Yield, Adv/Dec
@@ -1424,6 +1437,7 @@ export default function StockDetail() {
                     if (yahooResult.indicators) {
                         setStockYahooInd(yahooResult.indicators);
                         setStockCandleData(yahooResult.candleData || []);
+                        if (yahooResult.source) setChartDataSource(yahooResult.source);
                     }
                     // Always set indexInfo — the service returns cached data on failure
                     if (idxInfoResult) {
@@ -1455,6 +1469,7 @@ export default function StockDetail() {
                     if (etfTechResult.indicators) {
                         setEtfIndData(etfTechResult.indicators);
                         setEtfCandleData(etfTechResult.candleData || []);
+                        if (etfTechResult.source) setChartDataSource(etfTechResult.source);
                     }
                     // Always populate nseEtfInfo — the service returns cached data on failure
                     const mergedEtf = etfInfoResult
@@ -1479,6 +1494,7 @@ export default function StockDetail() {
                     if (yahooResult.indicators) {
                         setStockYahooInd(yahooResult.indicators);
                         setStockCandleData(yahooResult.candleData || []);
+                        if (yahooResult.source) setChartDataSource(yahooResult.source);
                     }
                     setIsLive(fundResult.live || ltpResult.live || yahooResult.live);
                     setLoading(false);
@@ -1790,7 +1806,8 @@ export default function StockDetail() {
                     {stockCandleData && stockCandleData.length > 1 && (
                         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.04 }} className="mb-8">
                             <EtfPriceChart candles={stockCandleData} symbol={upperSymbol} exchange="NSE"
-                                valuationMetrics={indexInfo ? { pe: indexInfo.pe, pb: indexInfo.pb, divYield: indexInfo.divYield } : undefined} />
+                                valuationMetrics={indexInfo ? { pe: indexInfo.pe, pb: indexInfo.pb, divYield: indexInfo.divYield } : undefined}
+                                initialSource={chartDataSource} />
                         </motion.div>
                     )}
 
@@ -1945,7 +1962,8 @@ export default function StockDetail() {
                 <EtfIndexView symbol={upperSymbol} instrument={instrument} ltp={ltpEntry}
                     etfInd={instrument.type === 'Index' ? stockYahooInd : etfIndData}
                     candleData={instrument.type === 'Index' ? stockCandleData : etfCandleData}
-                    isLive={isLive} nseEtfInfo={nseEtfInfo} indexInfo={indexInfo} />
+                    isLive={isLive} nseEtfInfo={nseEtfInfo} indexInfo={indexInfo}
+                    chartDataSource={chartDataSource} />
             </div>
         );
     }
@@ -1975,6 +1993,7 @@ export default function StockDetail() {
 
     // Score engines
     const fundamentalResult = calculateFundamentalScore(stats);
+    const fairValueResult = calculateGrahamFairValue(currentPrice, stats?.epsTtm, stats?.bookValue);
 
     // Build a synthetic indicator row from Yahoo Finance data (correct symbol, accurate values)
     // This replaces the Groww MCP techData which has symbol resolution issues
@@ -2312,6 +2331,66 @@ export default function StockDetail() {
                     </div>
                 </motion.div>
 
+                {/* Fair Value Calculator Widget */}
+                    <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.05 }} className="glass-card p-6 mb-8 relative overflow-hidden">
+                        {/* Decorative gradient blob */}
+                        <div className="absolute -top-24 -right-24 w-60 h-60 bg-accent-purple/10 rounded-full blur-3xl pointer-events-none" />
+                        
+                        <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-6 relative z-10">
+                            <div className="flex-1">
+                                <h3 className="text-xl font-bold text-text-highlight flex items-center gap-2 mb-2">
+                                    <Target className="w-6 h-6 text-accent-purple" />
+                                    Fair Value Algorithm
+                                </h3>
+                                <p className="text-sm text-text-muted mb-4 max-w-xl">
+                                    {fairValueResult.isValid ? fairValueResult.details : fairValueResult.details}
+                                </p>
+                                
+                                {fairValueResult.isValid && (
+                                    <div className="flex flex-wrap items-baseline gap-4 mt-2">
+                                        <div className="flex flex-col">
+                                            <span className="text-xs text-text-muted uppercase tracking-wider font-semibold">Current Price</span>
+                                            <span className="text-2xl font-bold text-text-highlight">₹{currentPrice.toFixed(2)}</span>
+                                        </div>
+                                        <ArrowLeft className="w-5 h-5 text-text-muted rotate-180" />
+                                        <div className="flex flex-col">
+                                            <span className="text-xs text-text-muted uppercase tracking-wider font-semibold flex items-center gap-1">
+                                                Graham Intrinsic Value <LearnTooltip term="Graham Number" />
+                                            </span>
+                                            <span className="text-2xl font-bold text-accent-purple">₹{fairValueResult.fairValue}</span>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+
+                            {fairValueResult.isValid ? (
+                                <div className={`flex-shrink-0 w-full md:w-64 p-5 rounded-2xl border ${fairValueResult.differencePct > 0 ? 'bg-accent-green/10 border-accent-green/30 shadow-[0_0_20px_rgba(34,197,94,0.1)]' : 'bg-accent-red/10 border-accent-red/30 shadow-[0_0_20px_rgba(239,68,68,0.1)]'}`}>
+                                    <div className="text-center mb-3">
+                                        <span className={`text-sm font-bold uppercase tracking-widest ${fairValueResult.differencePct > 0 ? 'text-accent-green' : 'text-accent-red'}`}>
+                                            {fairValueResult.assessment}
+                                        </span>
+                                    </div>
+                                    <div className="flex justify-center items-end gap-1">
+                                        <span className={`text-4xl font-extrabold tracking-tighter ${fairValueResult.differencePct > 0 ? 'text-accent-green' : 'text-accent-red'}`}>
+                                            {Math.abs(fairValueResult.differencePct)}%
+                                        </span>
+                                    </div>
+                                    <div className="text-center mt-1">
+                                        <span className={`text-xs ${fairValueResult.differencePct > 0 ? 'text-accent-green/80' : 'text-accent-red/80'}`}>
+                                            {fairValueResult.differencePct > 0 ? 'discount to intrinsic value' : 'premium over intrinsic value'}
+                                        </span>
+                                    </div>
+                                </div>
+                            ) : (
+                                <div className="flex-shrink-0 w-full md:w-64 p-5 rounded-2xl border border-border bg-bg-card-hover text-center">
+                                    <WifiOff className="w-8 h-8 text-text-muted mx-auto mb-2 opacity-50" />
+                                    <span className="text-sm font-bold text-text-secondary uppercase tracking-widest">Pricing N/A</span>
+                                    <p className="text-xs text-text-muted mt-1">Models require positive earnings & book value.</p>
+                                </div>
+                            )}
+                        </div>
+                    </motion.div>
+
                 {/* Fundamental Panel + Technical Panel */}
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
                     <motion.div initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ delay: 0.06 }} className="glass-card p-6">
@@ -2382,7 +2461,8 @@ export default function StockDetail() {
                                 pe: stats.peRatio != null ? Number(stats.peRatio) : null,
                                 pb: stats.pbRatio != null ? Number(stats.pbRatio) : null,
                                 divYield: stats.dividendYieldInPercent != null ? Number(stats.dividendYieldInPercent) : null,
-                            } : undefined} />
+                            } : undefined}
+                            initialSource={chartDataSource} />
                     </motion.div>
                 )}
 

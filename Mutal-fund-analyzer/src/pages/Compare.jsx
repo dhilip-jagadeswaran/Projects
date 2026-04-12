@@ -1,0 +1,557 @@
+import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { Search, X, Plus, AlertTriangle, BarChart3, Zap, TrendingUp, TrendingDown, Shield, Star } from 'lucide-react';
+import { getSchemeDetails } from '../services/mfService';
+import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
+import Disclaimer from '../components/ui/Disclaimer';
+import { parseDate, formatDate, formatDateShort } from '../utils/dateUtils';
+import useSearchSchemes from '../hooks/useSearchSchemes';
+import usePageTitle from '../hooks/usePageTitle';
+import CompareInsights from '../components/compare/CompareInsights';
+
+const FUND_COLORS = ['#f59e0b', '#14b8a6', '#6366f1', '#f43f5e', '#22c55e'];
+
+const PERIODS = [
+  { key: '1M', days: 30 },
+  { key: '3M', days: 91 },
+  { key: '6M', days: 182 },
+  { key: '1Y', days: 365 },
+  { key: '3Y', days: 1095 },
+  { key: '5Y', days: 1825 },
+  { key: 'Max', days: Infinity },
+];
+
+export default function Compare() {
+  usePageTitle('Compare Funds');
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [funds, setFunds] = useState([]); // Array of { code, data, meta, metrics, color }
+  const [loading, setLoading] = useState(false);
+  const [chartPeriod, setChartPeriod] = useState('1Y');
+  const [highlightIdx, setHighlightIdx] = useState(-1);
+  const searchDropdownRef = useRef(null);
+
+  // Use shared search hook instead of duplicated debounce logic
+  const { query: searchQuery, setQuery: setSearchQuery, results: searchResults, searching, clearSearch } = useSearchSchemes();
+
+  // Ref to track funds for stable callbacks (fixes stale closure)
+  const fundsRef = useRef(funds);
+  fundsRef.current = funds;
+
+  // Reset highlight when results change
+  // Reset highlight when results change — intentional UI reset
+  useEffect(() => { setHighlightIdx(-1); }, [searchResults]); // eslint-disable-line react-hooks/set-state-in-effect
+
+  // Click outside to close search dropdown
+  useEffect(() => {
+    function handleClick(e) {
+      if (searchDropdownRef.current && !searchDropdownRef.current.contains(e.target)) {
+        clearSearch();
+      }
+    }
+    document.addEventListener('mousedown', handleClick);
+    return () => document.removeEventListener('mousedown', handleClick);
+  }, [clearSearch]);
+
+  const pendingCodes = useRef(new Set()); // Track codes to prevent duplicate rapid adds
+
+  const addFund = useCallback(async (code, colorIdx) => {
+    if (fundsRef.current.find(f => String(f.code) === String(code))) return;
+    if (pendingCodes.current.has(String(code))) return;
+    if (fundsRef.current.length >= 5) return;
+
+    pendingCodes.current.add(String(code));
+
+    setLoading(true);
+    try {
+      const data = await getSchemeDetails(code);
+      const idx = colorIdx ?? fundsRef.current.length;
+      setFunds(prev => {
+        if (prev.find(f => String(f.code) === String(code))) return prev;
+        return [...prev, {
+          code,
+          ...data,
+          color: FUND_COLORS[idx % FUND_COLORS.length],
+        }];
+      });
+      // Update URL
+      setSearchParams(prev => {
+        const existing = (prev.get('codes') || '').split(',').filter(Boolean);
+        if (!existing.includes(String(code))) existing.push(String(code));
+        prev.set('codes', existing.join(','));
+        return prev;
+      });
+    } catch (err) {
+      console.error('Add fund failed:', err);
+    }
+    setLoading(false);
+    clearSearch();
+  }, [setSearchParams, clearSearch]);
+
+  const handleKeyDown = useCallback((e) => {
+    if (e.key === 'Escape') {
+      clearSearch();
+      return;
+    }
+    if (!searchResults.length) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightIdx(prev => (prev + 1) % searchResults.length);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightIdx(prev => (prev - 1 + searchResults.length) % searchResults.length);
+    } else if (e.key === 'Enter' && highlightIdx >= 0 && highlightIdx < searchResults.length) {
+      e.preventDefault();
+      addFund(searchResults[highlightIdx].schemeCode);
+    }
+  }, [searchResults, highlightIdx, clearSearch, addFund]);
+
+  const showDropdown = searchResults.length > 0 || searching || (searchQuery.length >= 2 && !searching && searchResults.length === 0);
+
+  // Load initial codes from URL
+  useEffect(() => {
+    const codes = (searchParams.get('codes') || '').split(',').filter(Boolean);
+    if (codes.length > 0) {
+      codes.forEach((c, i) => addFund(c, i));
+    }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function removeFund(code) {
+    pendingCodes.current.delete(String(code));
+    setFunds(prev => prev.filter(f => String(f.code) !== String(code)));
+    setSearchParams(prev => {
+      const existing = (prev.get('codes') || '').split(',').filter(c => c !== String(code));
+      if (existing.length > 0) prev.set('codes', existing.join(','));
+      else prev.delete('codes');
+      return prev;
+    });
+  }
+
+  // Build normalized NAV chart data (all funds on same date axis)
+  const chartData = useMemo(() => {
+    if (funds.length === 0) return [];
+
+    const selectedPeriod = PERIODS.find(p => p.key === chartPeriod);
+    const cutoff = selectedPeriod.days === Infinity
+      ? new Date(0)
+      : new Date(Date.now() - selectedPeriod.days * 24 * 60 * 60 * 1000); // eslint-disable-line react-hooks/purity -- cutoff recalculates on period change via user action
+
+    // Normalize: base = 100 at start of filtered range
+    const allSeries = funds.map(f => {
+      const sorted = [...(f.data || [])]
+        .sort((a, b) => parseDate(a.date) - parseDate(b.date))
+        .filter(d => parseDate(d.date) >= cutoff);
+      const baseNAV = sorted[0] ? parseFloat(sorted[0].nav) : 1;
+      return sorted.map(d => ({
+        date: d.date,
+        [`fund_${f.code}`]: parseFloat((parseFloat(d.nav) / baseNAV * 100).toFixed(2)),
+      }));
+    });
+
+    // Merge on dates
+    const dateMap = new Map();
+    for (const series of allSeries) {
+      for (const point of series) {
+        const existing = dateMap.get(point.date) || { date: point.date };
+        Object.assign(existing, point);
+        dateMap.set(point.date, existing);
+      }
+    }
+
+    return [...dateMap.values()].sort((a, b) => parseDate(a.date) - parseDate(b.date));
+  }, [funds, chartPeriod]);
+
+  // Compute composite attractiveness score (0–100) for inline table display
+  const attractivenessScores = useMemo(() => {
+    if (funds.length < 2) return {};
+    const raw = {};
+    funds.forEach(f => {
+      const m = f.metrics || {};
+      let s = 0;
+      if (m['1Y'] !== undefined) s += Math.min(Math.max(m['1Y'], -10), 40) * 0.6;
+      if (m['3Y'] !== undefined) s += Math.min(Math.max(m['3Y'], -5), 35) * 0.4;
+      if (m.sharpe !== undefined) s += m.sharpe * 8;
+      if (m.sortino !== undefined) s += m.sortino * 4;
+      if (m.alpha !== undefined) s += m.alpha * 0.5;
+      if (m.positiveMonthsPct !== undefined) s += (m.positiveMonthsPct - 50) * 0.15;
+      if (m.maxDrawdown !== undefined) s -= m.maxDrawdown * 0.1;
+      raw[f.code] = s;
+    });
+    // Normalize to 0–5 stars within compared set
+    const vals = Object.values(raw);
+    const min = Math.min(...vals), max = Math.max(...vals);
+    const range = max - min || 1;
+    const stars = {};
+    funds.forEach(f => { stars[f.code] = parseFloat(((raw[f.code] - min) / range * 4 + 1).toFixed(1)); });
+    return stars;
+  }, [funds]);
+
+  // Metric comparison rows
+  const metricRows = [
+    // Returns
+    { section: '📈 RETURNS' },
+    { key: '1M', label: '1M Return', unit: '%' },
+    { key: '3M', label: '3M Return', unit: '%' },
+    { key: '6M', label: '6M Return', unit: '%' },
+    { key: '1Y', label: '1Y Return', unit: '%' },
+    { key: '2Y', label: '2Y CAGR', unit: '%' },
+    { key: '3Y', label: '3Y CAGR', unit: '%' },
+    { key: '5Y', label: '5Y CAGR', unit: '%' },
+    { key: 'sinceInception', label: 'Since Inception CAGR', unit: '%' },
+    // Risk
+    { section: '🛡️ RISK' },
+    { key: 'volatility', label: 'Volatility (1Y)', unit: '%', lowerBetter: true },
+    { key: 'volatility3Y', label: 'Volatility (3Y)', unit: '%', lowerBetter: true },
+    { key: 'maxDrawdown', label: 'Max Drawdown', unit: '%', lowerBetter: true },
+    { key: 'currentDrawdown', label: 'Current Drawdown from ATH', unit: '%', lowerBetter: true },
+    { key: 'bestDay', label: 'Best Day (1Y)', unit: '%' },
+    { key: 'worstDay', label: 'Worst Day (1Y)', unit: '%', lowerBetter: true },
+    { key: 'bestMonth', label: 'Best Month', unit: '%' },
+    { key: 'worstMonth', label: 'Worst Month', unit: '%', lowerBetter: true },
+    // Risk-Adjusted
+    { section: '⚖️ RISK-ADJUSTED' },
+    { key: 'sharpe', label: 'Sharpe Ratio', unit: '', tooltip: 'Return per unit of total risk. >1 is good, >2 is excellent.' },
+    { key: 'sortino', label: 'Sortino Ratio', unit: '', tooltip: 'Like Sharpe but only penalizes downside risk. Higher = better.' },
+    { key: 'calmar', label: 'Calmar Ratio', unit: '', tooltip: '3Y CAGR ÷ Max Drawdown. Higher = better crash recovery.' },
+    // Benchmark
+    { section: '📌 BENCHMARK (vs Nifty 50)' },
+    { key: 'alpha', label: 'Alpha (1Y)', unit: '%', tooltip: 'Extra return generated above what beta predicts. Positive = manager added value.' },
+    { key: 'beta', label: 'Beta', unit: '', noHighlight: true, tooltip: '<1 = less volatile than market. >1 = more volatile. ~1 = moves with market.' },
+    { key: 'treynor', label: 'Treynor Ratio', unit: '', tooltip: 'Return per unit of systematic (market) risk. Higher = better.' },
+    { key: 'rSquared', label: 'R-Squared', unit: '%', noHighlight: true, tooltip: 'How closely the fund tracks its benchmark. 100% = perfectly correlated.' },
+    { key: 'benchmarkReturn1Y', label: 'Benchmark 1Y Return', unit: '%', noHighlight: true, tooltip: 'Nifty 50 return over 1 year for reference.' },
+    // Consistency & Info
+    { section: '📊 CONSISTENCY' },
+    { key: 'positiveMonthsPct', label: 'Positive Months %', unit: '%' },
+    { key: 'avgMonthlyReturn', label: 'Avg Monthly Return', unit: '%' },
+    { key: 'fundAgeYears', label: 'Fund Age', unit: ' yrs', noHighlight: true },
+    { key: 'latestNAV', label: 'Latest NAV', unit: '', prefix: '₹', noHighlight: true },
+    { key: 'ath', label: 'All-Time High NAV', unit: '', prefix: '₹', noHighlight: true },
+  ];
+
+  return (
+    <div className="max-w-6xl mx-auto px-4 py-6">
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
+        <h1 className="text-2xl font-bold text-text-highlight mb-2">Fund Comparator</h1>
+        <p className="text-sm text-text-secondary mb-6">
+          Compare up to 5 mutual funds side by side. Metrics are ranked relatively within the compared set.
+        </p>
+      </motion.div>
+
+      {/* Add Fund Search */}
+      {funds.length < 5 && (
+        <div className="relative mb-6" ref={searchDropdownRef}>
+          <div className="relative max-w-lg">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
+            <input
+              type="text"
+              placeholder="Search funds to add to comparison…"
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              onKeyDown={handleKeyDown}
+              className="search-input"
+              id="compare-search-input"
+              role="combobox"
+              aria-expanded={showDropdown}
+              aria-haspopup="listbox"
+              aria-label="Search funds to compare"
+              aria-autocomplete="list"
+            />
+          </div>
+
+          {showDropdown && (
+            <div className="absolute top-full mt-1 w-full max-w-lg bg-bg-card border border-border rounded-xl shadow-2xl max-h-64 overflow-y-auto z-50" role="listbox">
+              {searching && (
+                <div className="p-3 text-center text-text-muted text-sm">Searching…</div>
+              )}
+              {!searching && searchQuery.length >= 2 && searchResults.length === 0 && (
+                <div className="p-3 text-center text-text-muted text-sm">
+                  No funds found for "{searchQuery}"
+                </div>
+              )}
+              {searchResults.map((s, i) => (
+                <button
+                  key={s.schemeCode}
+                  onClick={() => addFund(s.schemeCode)}
+                  className={`w-full text-left px-4 py-2.5 hover:bg-bg-card-hover transition-colors border-b border-border/50 last:border-0 ${
+                    i === highlightIdx ? 'bg-bg-card-hover' : ''
+                  }`}
+                  role="option"
+                  aria-selected={i === highlightIdx}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="text-sm text-text-primary truncate">{s.schemeName}</div>
+                    <Plus className="w-4 h-4 text-text-muted shrink-0" />
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Dynamic Fund Summary Dashboard */}
+      {funds.length > 0 && (
+        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+          {funds.map(f => (
+            <div key={f.code} className="glass-card p-4 relative overflow-hidden group">
+              <div className="absolute top-0 left-0 w-1.5 h-full" style={{ background: f.color }} />
+              <button 
+                onClick={() => removeFund(f.code)} 
+                className="absolute top-3 right-3 text-text-muted hover:text-accent-rose opacity-0 group-hover:opacity-100 transition-opacity"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <h3 className="text-xs font-bold text-text-primary pr-6 line-clamp-2 leading-tight mb-2">
+                {f.meta?.scheme_name || `Scheme ${f.code}`}
+              </h3>
+              <div className="cat-badge bg-bg-surface border border-border text-text-secondary mb-3">
+                {f.meta?.scheme_category || 'Mutual Fund'}
+              </div>
+              <div className="flex justify-between items-end">
+                <div>
+                  <div className="text-[10px] text-text-muted uppercase tracking-wider mb-1">NAV</div>
+                  <div className="text-sm font-mono text-text-highlight">
+                    ₹{f.metrics?.latestNAV || '—'}
+                  </div>
+                </div>
+                <div className="text-right">
+                  <div className="text-[10px] text-text-muted uppercase tracking-wider mb-1">1Y Rtn</div>
+                  <div className={`text-sm font-mono leading-none ${f.metrics?.['1Y'] > 0 ? 'text-metric-good' : f.metrics?.['1Y'] < 0 ? 'text-metric-bad' : 'text-text-muted'}`}>
+                    {f.metrics?.['1Y'] !== undefined ? `${f.metrics['1Y'] > 0 ? '+' : ''}${f.metrics['1Y']}%` : '—'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          ))}
+          
+          {/* Add Fund Placeholder */}
+          {funds.length < 5 && (
+            <button 
+              onClick={() => document.getElementById('compare-search-input')?.focus()}
+              className="glass-card border-dashed border-2 flex flex-col items-center justify-center p-4 hover:border-accent-amber/50 hover:bg-accent-amber/5 transition-colors min-h-[120px]"
+            >
+              <Plus className="w-6 h-6 text-text-muted mb-2" />
+              <span className="text-xs font-medium text-text-secondary">Add Fund ({funds.length}/5)</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Empty State */}
+      {funds.length === 0 && !loading && (
+        <div className="text-center py-20">
+          <BarChart3 className="w-16 h-16 text-text-muted mx-auto mb-4 opacity-30" />
+          <h3 className="text-lg font-semibold text-text-secondary mb-2">No funds selected</h3>
+          <p className="text-sm text-text-muted">Search and add funds above to start comparing</p>
+        </div>
+      )}
+
+      {loading && (
+        <div className="text-center py-8 text-text-muted text-sm animate-pulse">Loading fund data…</div>
+      )}
+
+      {/* Normalized NAV Chart */}
+      {funds.length > 0 && chartData.length > 0 && (
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="bg-bg-card border border-border rounded-xl p-5 mb-6"
+        >
+          {/* Chart Header with Period Selector */}
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-sm font-semibold text-text-secondary">
+              Performance Comparison (Base = 100)
+            </h3>
+            <div className="flex gap-1">
+              {PERIODS.map(p => (
+                <button
+                  key={p.key}
+                  onClick={() => setChartPeriod(p.key)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
+                    chartPeriod === p.key
+                      ? 'bg-accent-amber text-bg-primary'
+                      : 'text-text-muted hover:text-text-primary hover:bg-bg-surface'
+                  }`}
+                >
+                  {p.key}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="h-72">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData} margin={{ top: 5, right: 5, bottom: 5, left: 5 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="rgba(42,42,62,0.5)" vertical={false} />
+                <XAxis
+                  dataKey="date"
+                  tick={{ fontSize: 10, fill: '#6b7280' }}
+                  tickLine={false}
+                  axisLine={{ stroke: '#2a2a3e' }}
+                  interval="preserveStartEnd"
+                  tickFormatter={formatDateShort}
+                />
+                <YAxis
+                  tick={{ fontSize: 10, fill: '#6b7280' }}
+                  tickLine={false}
+                  axisLine={false}
+                  width={40}
+                />
+                <Tooltip
+                  contentStyle={{ background: '#16162a', border: '1px solid #2a2a3e', borderRadius: '8px', fontSize: '11px', color: '#e8e8f0' }}
+                  labelFormatter={label => formatDate(label)}
+                />
+                <Legend
+                  formatter={(value) => {
+                    const fund = funds.find(f => `fund_${f.code}` === value);
+                    return fund?.meta?.scheme_name?.slice(0, 30) || value;
+                  }}
+                  wrapperStyle={{ fontSize: '10px' }}
+                />
+                {funds.map(f => (
+                  <Line
+                    key={f.code}
+                    type="monotone"
+                    dataKey={`fund_${f.code}`}
+                    stroke={f.color}
+                    strokeWidth={3}
+                    dot={false}
+                    connectNulls
+                  />
+                ))}
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </motion.div>
+      )}
+
+      {/* Smart Insights Panel */}
+      {funds.length >= 2 && (
+        <CompareInsights funds={funds} />
+      )}
+
+      {/* Comparison Table */}
+      {funds.length > 0 && (
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.1 }}
+          className="bg-bg-card border border-border rounded-xl overflow-x-auto mb-6"
+        >
+          <table className="compare-table">
+            <thead>
+              <tr>
+                <th className="min-w-40">Metric</th>
+                {funds.map(f => (
+                  <th key={f.code} className="min-w-32 group">
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: f.color }} />
+                        <span className="truncate flex-1" title={f.meta?.scheme_name}>
+                          {f.meta?.scheme_name?.split(' ').slice(0, 4).join(' ') || f.code}
+                        </span>
+                      </div>
+                      <button onClick={() => removeFund(f.code)} className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-accent-rose transition-opacity ml-1">
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {/* Attractiveness Row */}
+              {funds.length >= 2 && (
+                <>
+                  <tr>
+                    <td colSpan={funds.length + 1} className="bg-accent-amber/10 px-5 py-2 text-xs font-bold text-accent-amber uppercase tracking-wider border-t border-accent-amber/20">
+                      ⭐ ATTRACTIVENESS SCORE
+                    </td>
+                  </tr>
+                  <tr className="bg-accent-amber/5">
+                    <td className="text-text-secondary font-medium text-xs" title="Composite score based on returns, Sharpe, alpha & consistency. Relative within this compared set only.">
+                      Overall Score
+                      <div className="text-[10px] text-text-muted mt-0.5">Returns + Risk-Adj + Alpha</div>
+                    </td>
+                    {funds.map(f => {
+                      const stars = attractivenessScores[f.code] ?? 0;
+                      const maxStars = Math.max(...Object.values(attractivenessScores));
+                      const isBest = stars === maxStars;
+                      return (
+                        <td key={f.code} className={`font-semibold text-sm ${isBest ? 'text-accent-amber' : 'text-text-secondary'}`}>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-base">
+                              {'★'.repeat(Math.round(stars))}{'☆'.repeat(5 - Math.round(stars))}
+                            </span>
+                            <span className="font-mono text-xs opacity-70">{stars}/5</span>
+                          </div>
+                          {isBest && <div className="text-[10px] text-accent-amber font-bold mt-0.5">✓ Most Attractive</div>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                </>
+              )}
+              {metricRows.map((row, idx) => {
+                // Section header row
+                if (row.section) {
+                  return (
+                    <tr key={`section-${idx}`}>
+                      <td colSpan={funds.length + 1} className="bg-bg-surface/50 px-5 py-2 text-xs font-bold text-accent-amber uppercase tracking-wider border-t border-border/30">
+                        {row.section}
+                      </td>
+                    </tr>
+                  );
+                }
+
+                const values = funds.map(f => f.metrics?.[row.key] ?? null);
+                const validValues = values.filter(v => v !== null && !isNaN(v));
+                const isHigher = !row.lowerBetter;
+                const best = !row.noHighlight && validValues.length > 1
+                  ? (isHigher ? Math.max(...validValues) : Math.min(...validValues))
+                  : null;
+
+                return (
+                  <tr key={row.key}>
+                    <td className="text-text-secondary font-medium text-xs" title={row.tooltip || ''}>
+                      {row.label}
+                      {row.tooltip && <span className="ml-1 text-text-muted opacity-50" title={row.tooltip}>ⓘ</span>}
+                    </td>
+                    {funds.map((f) => {
+                      const val = f.metrics?.[row.key];
+                      const isBest = best !== null && val !== null && val !== undefined && val === best;
+                      const prefix = row.prefix || '';
+                      return (
+                        <td
+                          key={f.code}
+                          className={`font-mono text-sm ${isBest ? 'text-metric-excellent font-semibold' : ''}`}
+                        >
+                          {val !== null && val !== undefined
+                            ? `${prefix}${val > 0 && row.unit === '%' ? '+' : ''}${typeof val === 'number' ? val.toFixed(2) : val}${row.unit}`
+                            : '—'
+                          }
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+
+          <div className="px-5 py-3 border-t border-border">
+            <div className="flex items-center gap-2 text-xs text-text-muted">
+              <AlertTriangle className="w-3 h-3 text-accent-amber" />
+              Green highlight = best in this compared set, not best overall. This is relative ranking, not investment advice.
+            </div>
+          </div>
+        </motion.div>
+      )}
+
+      {funds.length > 0 && <Disclaimer />}
+    </div>
+  );
+}

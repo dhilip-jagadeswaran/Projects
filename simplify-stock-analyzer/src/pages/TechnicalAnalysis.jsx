@@ -9,19 +9,20 @@ import { motion } from 'framer-motion'; // eslint-disable-line
 import {
     ArrowLeft, TrendingUp, TrendingDown, Activity, BarChart3,
     Target, Loader2, Wifi, WifiOff, AlertTriangle, CheckCircle2,
-    ChevronDown, ChevronUp, Info,
+    ChevronDown, ChevronUp, Info, HelpCircle,
 } from 'lucide-react';
 import PageFooter from '../components/ui/PageFooter';
-import { useAuth } from '../context/AuthContext';
-import { isGrowwEnabled } from '../services/growwService';
+import OverlayGuideModal from '../components/OverlayGuideModal';
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 const CHART_RANGES = [
+    { label: '1D', range: '1d', interval: '5m' },
     { label: '1W', range: '5d', interval: '15m' },
     { label: '1M', range: '1mo', interval: '1d' },
     { label: '3M', range: '3mo', interval: '1d' },
     { label: '6M', range: '6mo', interval: '1d' },
     { label: '1Y', range: '1y', interval: '1d' },
+    { label: '2Y', range: '2y', interval: '1wk' },
     { label: '5Y', range: '5y', interval: '1wk' },
 ];
 
@@ -139,30 +140,79 @@ function computeSupertrend(candles, period = 10, mult = 3) {
     return { dir, upper, lower };
 }
 
-function findSupportResistance(candles, lookback = 5) {
-    const supports = [], resistances = [];
-    for (let i = lookback; i < candles.length - lookback; i++) {
-        const win = candles.slice(i - lookback, i + lookback + 1);
-        const lo = candles[i].low;
-        const hi = candles[i].high;
-        if (win.every(c => c.low >= lo)) supports.push({ price: lo, idx: i, strength: countTouches(candles, lo, lo * 0.005) });
-        if (win.every(c => c.high <= hi)) resistances.push({ price: hi, idx: i, strength: countTouches(candles, hi, hi * 0.005) });
+function findSupportResistance(candles) {
+    // Multi-timeframe pivot detection: use multiple lookback windows
+    // to catch both sharp V-reversals (lb=2) and gradual pivots (lb=8)
+    const rawSupports = [];
+    const rawResistances = [];
+    const lastPrice = candles[candles.length - 1].close;
+    const totalCandles = candles.length;
+
+    for (const lb of [1, 2, 3, 5, 8]) {
+        for (let i = lb; i < candles.length - 1; i++) {
+            const start = i - lb;
+            const end = Math.min(candles.length - 1, i + lb);
+            const lo = candles[i].low;
+            const hi = candles[i].high;
+
+            let isSwingLow = true, isSwingHigh = true;
+            for (let j = start; j <= end; j++) {
+                if (candles[j].low < lo) { isSwingLow = false; }
+                if (candles[j].high > hi) { isSwingHigh = false; }
+                if (!isSwingLow && !isSwingHigh) break;
+            }
+
+            if (isSwingLow) {
+                const touches = countTouches(candles, lo, lo * 0.008);
+                // Recency: recent pivots matter more (0.5x to 1.5x boost)
+                const recency = 0.5 + (i / totalCandles);
+                // Proximity: levels near current price are more actionable (1x to 2x)
+                const dist = Math.abs(lo - lastPrice) / lastPrice;
+                const proximity = dist < 0.03 ? 2 : dist < 0.08 ? 1.5 : dist < 0.15 ? 1.2 : 1;
+                const score = touches * recency * proximity;
+                rawSupports.push({ price: lo, idx: i, strength: touches, score });
+            }
+            if (isSwingHigh) {
+                const touches = countTouches(candles, hi, hi * 0.008);
+                const recency = 0.5 + (i / totalCandles);
+                const dist = Math.abs(hi - lastPrice) / lastPrice;
+                const proximity = dist < 0.03 ? 2 : dist < 0.08 ? 1.5 : dist < 0.15 ? 1.2 : 1;
+                const score = touches * recency * proximity;
+                rawResistances.push({ price: hi, idx: i, strength: touches, score });
+            }
+        }
     }
-    // Cluster nearby levels
-    return { supports: clusterLevels(supports), resistances: clusterLevels(resistances) };
+
+    // Split into zones relative to current price so both sides get fair coverage
+    const supBelow = rawSupports.filter(s => s.price <= lastPrice);
+    const supAbove = rawSupports.filter(s => s.price > lastPrice);
+    const resBelow = rawResistances.filter(r => r.price <= lastPrice);
+    const resAbove = rawResistances.filter(r => r.price > lastPrice);
+
+    return {
+        supports: [
+            ...clusterLevels(supBelow, 5),
+            ...clusterLevels(supAbove, 5),
+        ].sort((a, b) => a.price - b.price),
+        resistances: [
+            ...clusterLevels(resBelow, 5),
+            ...clusterLevels(resAbove, 5),
+        ].sort((a, b) => a.price - b.price),
+    };
 }
 
 function countTouches(candles, level, tol) {
     return candles.filter(c => Math.abs(c.low - level) < tol || Math.abs(c.high - level) < tol).length;
 }
 
-function clusterLevels(levels) {
-    const sorted = [...levels].sort((a, b) => b.strength - a.strength);
+function clusterLevels(levels, maxCount = 10) {
+    // Sort by composite score (touches × recency × proximity)
+    const sorted = [...levels].sort((a, b) => b.score - a.score);
     const result = [];
     for (const lvl of sorted) {
-        if (!result.some(r => Math.abs(r.price - lvl.price) / lvl.price < 0.012)) {
+        if (!result.some(r => Math.abs(r.price - lvl.price) / lvl.price < 0.008)) {
             result.push(lvl);
-            if (result.length >= 4) break;
+            if (result.length >= maxCount) break;
         }
     }
     return result.sort((a, b) => a.price - b.price);
@@ -221,11 +271,144 @@ function makePolyline(arr, xFor, yFor) {
         .join(' ');
 }
 
+// ─── Overlay quick-info for popover ──────────────────────────────────────────
+const OVERLAY_INFO = {
+    showSR: {
+        title: 'Support & Resistance',
+        desc: 'Horizontal lines drawn at price zones where the market has reversed multiple times. Support acts as a floor (price bounces up); Resistance acts as a ceiling (price bounces down).',
+        color: '#0ea5e9',
+        href: '/visualizer/support-resistance',
+        svg: (
+            <svg viewBox="0 0 160 96" className="w-full" style={{ display: 'block' }}>
+                <rect x="0" y="0" width="160" height="96" fill="#080f18" rx="6" />
+
+                {/* Resistance zone (red shaded band at top) */}
+                <rect x="0" y="14" width="160" height="8" fill="#ef4444" opacity="0.12" />
+                <line x1="0" x2="160" y1="18" y2="18" stroke="#ef4444" strokeWidth="1.5" strokeDasharray="5,3" opacity="0.9" />
+                <text x="4" y="12" fill="#ef4444" fontSize="6.5" fontFamily="sans-serif" fontWeight="bold">RESISTANCE — Ceiling 🔴</text>
+
+                {/* Support zone (green shaded band at bottom) */}
+                <rect x="0" y="74" width="160" height="8" fill="#22c55e" opacity="0.12" />
+                <line x1="0" x2="160" y1="78" y2="78" stroke="#22c55e" strokeWidth="1.5" strokeDasharray="5,3" opacity="0.9" />
+                <text x="4" y="92" fill="#22c55e" fontSize="6.5" fontFamily="sans-serif" fontWeight="bold">SUPPORT — Floor 🟢</text>
+
+                {/* Price path: bouncing between s and r */}
+                {/* Rise → hit resistance → fall → hit support → rise → hit resistance */}
+                <polyline
+                    points="8,78 30,18 55,78 82,18 108,78 135,18 155,30"
+                    fill="none" stroke="#94a3b8" strokeWidth="1.5" opacity="0.6"
+                    strokeLinejoin="round"
+                />
+
+                {/* Rejection arrows at resistance */}
+                <text x="25" y="14" fill="#ef4444" fontSize="9" textAnchor="middle">↓</text>
+                <text x="77" y="14" fill="#ef4444" fontSize="9" textAnchor="middle">↓</text>
+                <text x="130" y="14" fill="#ef4444" fontSize="9" textAnchor="middle">↓</text>
+
+                {/* Bounce arrows at support */}
+                <text x="55" y="90" fill="#22c55e" fontSize="9" textAnchor="middle">↑</text>
+                <text x="108" y="90" fill="#22c55e" fontSize="9" textAnchor="middle">↑</text>
+
+                {/* Dots at bounce/rejection points */}
+                <circle cx="30" cy="18" r="3" fill="#ef4444" opacity="0.9" />
+                <circle cx="82" cy="18" r="3" fill="#ef4444" opacity="0.9" />
+                <circle cx="135" cy="18" r="3" fill="#ef4444" opacity="0.9" />
+                <circle cx="55" cy="78" r="3" fill="#22c55e" opacity="0.9" />
+                <circle cx="108" cy="78" r="3" fill="#22c55e" opacity="0.9" />
+            </svg>
+        ),
+    },
+    showMAs: {
+        title: 'Moving Averages',
+        desc: 'Smooth lines that average the closing price over N days (e.g. 20, 50). They filter out noise and reveal the underlying trend direction.',
+        color: '#818cf8',
+        href: '/guide/moving-averages',
+        svg: (
+            <svg viewBox="0 0 160 80" className="w-full" style={{ display: 'block' }}>
+                <rect x="0" y="0" width="160" height="80" fill="#080f18" rx="6" />
+                {[12,22,32,42,52,62,72,82,92,102,112,122,132,142].map((x, i) => {
+                    const bull = i % 3 !== 1;
+                    const y = 40 - Math.sin(i * 0.5) * 16;
+                    return <g key={x}>
+                        <line x1={x} x2={x} y1={y - 6} y2={y + 10} stroke={bull ? '#22c55e' : '#ef4444'} strokeWidth="1" />
+                        <rect x={x - 3} y={y - 2} width={6} height={6} fill={bull ? '#22c55e' : '#ef4444'} rx="1" />
+                    </g>;
+                })}
+                <polyline points="12,42 22,38 32,34 42,32 52,30 62,33 72,36 82,38 92,35 102,32 112,28 122,26 132,29 142,32"
+                    fill="none" stroke="#818cf8" strokeWidth="1.5" opacity="0.9" />
+                <polyline points="12,46 22,43 32,40 42,39 52,38 62,40 72,42 82,44 92,41 102,38 112,35 122,34 132,36 142,38"
+                    fill="none" stroke="#e879f9" strokeWidth="1" opacity="0.7" />
+            </svg>
+        ),
+    },
+    showBB: {
+        title: 'Bollinger Bands',
+        desc: 'Three lines: a 20-day SMA in the middle, with upper and lower bands at ±2 standard deviations. The bands widen during volatility and squeeze during calm periods.',
+        color: '#f59e0b',
+        href: '/guide/bollinger-bands',
+        svg: (
+            <svg viewBox="0 0 160 80" className="w-full" style={{ display: 'block' }}>
+                <rect x="0" y="0" width="160" height="80" fill="#080f18" rx="6" />
+                <path d="M12,20 C30,15 50,12 70,18 C90,24 110,28 142,22" fill="none" stroke="#f59e0b" strokeWidth="1" opacity="0.7" />
+                <path d="M12,60 C30,65 50,68 70,62 C90,56 110,52 142,58" fill="none" stroke="#f59e0b" strokeWidth="1" opacity="0.7" />
+                <path d="M12,20 C30,15 50,12 70,18 C90,24 110,28 142,22 L142,58 C110,52 90,56 70,62 C50,68 30,65 12,60 Z"
+                    fill="#f59e0b" opacity="0.07" />
+                <path d="M12,40 C30,38 50,36 70,40 C90,44 110,42 142,40" fill="none" stroke="#f59e0b" strokeWidth="1.5" opacity="0.9" />
+                {[20,40,60,80,100,120,140].map((x, i) => {
+                    const bull = i % 2 === 0;
+                    const y = 40 + Math.sin(i) * 10;
+                    return <g key={x}><rect x={x - 3} y={y - 4} width={6} height={8} fill={bull ? '#22c55e' : '#ef4444'} rx="1" /></g>;
+                })}
+            </svg>
+        ),
+    },
+    showST: {
+        title: 'SuperTrend',
+        desc: 'A trailing stop indicator based on ATR. It plots GREEN below price in an uptrend and flips RED above price when the trend reverses, giving clear buy and sell signals.',
+        color: '#22c55e',
+        href: '/guide/supertrend',
+        svg: (
+            <svg viewBox="0 0 160 80" className="w-full" style={{ display: 'block' }}>
+                <rect x="0" y="0" width="160" height="80" fill="#080f18" rx="6" />
+                {[12,22,32,42,52,62,72,82,92,102,112,122,132,142].map((x, i) => {
+                    const y = i < 7 ? 35 - i * 2 : 35 + (i - 7) * 1.5;
+                    const bull = i < 8 || i > 10;
+                    return <g key={x}><rect x={x - 3} y={y - 4} width={6} height={8} fill={bull ? '#22c55e' : '#ef4444'} rx="1" /></g>;
+                })}
+                <polyline points="12,58 22,56 32,54 42,52 52,50 62,48 72,46" fill="none" stroke="#22c55e" strokeWidth="2" opacity="0.85" />
+                <polyline points="72,22 82,22 92,22" fill="none" stroke="#ef4444" strokeWidth="2" opacity="0.85" />
+                <polyline points="92,42 102,44 112,47 122,48 132,50 142,52" fill="none" stroke="#22c55e" strokeWidth="2" opacity="0.85" />
+            </svg>
+        ),
+    },
+    showFib: {
+        title: 'Fibonacci Retracement',
+        desc: 'Horizontal levels drawn at 23.6%, 38.2%, 50%, 61.8% and 78.6% of a major price move. These golden-ratio zones often act as support or resistance during pullbacks.',
+        color: '#a78bfa',
+        href: '/guide/fibonacci',
+        svg: (
+            <svg viewBox="0 0 160 80" className="w-full" style={{ display: 'block' }}>
+                <rect x="0" y="0" width="160" height="80" fill="#080f18" rx="6" />
+                {[8,22,36,50,64,78,92,106,120,134,148].map((x, i) => {
+                    const y = 60 - i * 3.5;
+                    const bull = i % 3 !== 1;
+                    return <g key={x}><rect x={x - 3} y={y - 4} width={6} height={8} fill={bull ? '#22c55e' : '#ef4444'} rx="1" /></g>;
+                })}
+                {[{y:12,l:'0%',o:0.5},{y:24,l:'23.6%',o:0.6},{y:34,l:'38.2%',o:0.85},{y:42,l:'50%',o:0.85},{y:50,l:'61.8%',o:0.85},{y:60,l:'78.6%',o:0.55},{y:70,l:'100%',o:0.4}].map(({y,l,o}) => (
+                    <g key={l}>
+                        <line x1="8" x2="152" y1={y} y2={y} stroke="#a78bfa" strokeWidth={l==='38.2%'||l==='50%'||l==='61.8%'?1.5:0.8} opacity={o} strokeDasharray="3,3" />
+                        <text x="154" y={y+3} fill="#a78bfa" fontSize="5" fontFamily="monospace" opacity={o}>{l}</text>
+                    </g>
+                ))}
+            </svg>
+        ),
+    },
+};
+
 // ─── Main Component ───────────────────────────────────────────────────────────
 export default function TechnicalAnalysis() {
     const { symbol } = useParams();
     const navigate = useNavigate();
-    const { isAdmin } = useAuth();
     const upperSymbol = symbol?.toUpperCase() || 'RELIANCE';
 
     const [range, setRange] = useState('3M');
@@ -233,16 +416,20 @@ export default function TechnicalAnalysis() {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [hover, setHover] = useState(null); // { i, x, y }
+    const [chartSource, setChartSource] = useState('groww'); // 'groww' | 'yahoo'
     const [showFib, setShowFib] = useState(true);
     const [showBB, setShowBB] = useState(true);
     const [showSR, setShowSR] = useState(true);
     const [showST, setShowST] = useState(true);
     const [showMAs, setShowMAs] = useState(true);
-    const [guideSR, setGuideSR] = useState(true);
-    const [guideMAs, setGuideMAs] = useState(true);
-    const [guideBB, setGuideBB] = useState(true);
-    const [guideST, setGuideST] = useState(true);
-    const [guideFib, setGuideFib] = useState(true);
+    const [activePopover, setActivePopover] = useState(null); // overlay key
+
+    const [zoom, setZoom] = useState(1);
+    const [pan, setPan] = useState(0);
+    const [isDragging, setIsDragging] = useState(false);
+    const [clickedLine, setClickedLine] = useState(null);
+    const panRef = useRef(0);
+
     const svgRef = useRef(null);
 
     // Reset fetch state during render when inputs change
@@ -259,18 +446,18 @@ export default function TechnicalAnalysis() {
     useEffect(() => {
         let cancelled = false;
         const rangeObj = CHART_RANGES.find(r => r.label === range) || CHART_RANGES[2];
-        const qs = `/api/chart-candles?symbol=${encodeURIComponent(upperSymbol)}&exchange=NSE&range=${rangeObj.range}${isAdmin && isGrowwEnabled() ? '&preferGroww=1' : ''}`;
+        const qs = `/api/chart-candles?symbol=${encodeURIComponent(upperSymbol)}&exchange=NSE&range=${rangeObj.range}`;
         fetch(qs)
             .then(r => r.json())
             .then(d => {
                 if (cancelled) return;
-                if (d.success && d.candles?.length > 3) setCandles(d.candles);
+                if (d.success && d.candles?.length > 3) { setCandles(d.candles); setChartSource(d.source || 'groww'); }
                 else setError(d.error || 'No candle data returned');
             })
             .catch(e => { if (!cancelled) setError(e.message); })
             .finally(() => { if (!cancelled) setLoading(false); });
         return () => { cancelled = true; };
-    }, [range, upperSymbol, isAdmin]);
+    }, [range, upperSymbol]);
 
     // ── Computed indicators (all in one memo) ──────────────────────────────
     const computed = useMemo(() => {
@@ -372,18 +559,36 @@ export default function TechnicalAnalysis() {
     }, [candles]);
 
     // ── SVG coordinate helpers ─────────────────────────────────────────────
+    const totalCandles = candles.length;
+    const visibleCount = Math.max(20, Math.floor(totalCandles / zoom));
+    const maxPan = Math.max(0, totalCandles - visibleCount);
+    const clampedPan = Math.max(0, Math.min(maxPan, pan));
+    const visibleStart = Math.max(0, totalCandles - visibleCount - clampedPan);
+    const visibleEnd = Math.min(totalCandles - 1, visibleStart + visibleCount - 1);
+    const plotW = W - PAD.left - PAD.right;
+
+    const inView = i => i >= Math.floor(visibleStart) - 1 && i <= Math.ceil(visibleEnd) + 1;
+    const scopedPolyline = (arr, yFn) => {
+        let pts = [];
+        const s = Math.max(0, Math.floor(visibleStart) - 1);
+        const e = Math.min(arr.length - 1, Math.ceil(visibleEnd) + 1);
+        for (let i = s; i <= e; i++) {
+            if (arr[i] != null) pts.push(`${xFor(i).toFixed(1)},${yFn(arr[i]).toFixed(1)}`);
+        }
+        return pts.join(' ');
+    };
+
     const { xFor, yFor, yForRsi, yForMacd, yForVol } = useMemo(() => {
         if (!candles.length || !computed) return {};
-        const n = candles.length;
-        const allPrices = candles.flatMap(c => [c.open, c.high, c.low, c.close]).filter(Boolean);
+        const visibleCandles = candles.slice(visibleStart, visibleEnd + 1);
+        const allPrices = visibleCandles.flatMap(c => [c.open, c.high, c.low, c.close]).filter(Boolean);
         const minP = Math.min(...allPrices);
         const maxP = Math.max(...allPrices);
         const prRange = maxP - minP || 1;
         const pad = prRange * 0.05;
 
-        const plotW = W - PAD.left - PAD.right;
         const plotH = CH - PAD.top - PAD.bottom;
-        const xFor = i => PAD.left + (i / Math.max(n - 1, 1)) * plotW;
+        const xFor = i => PAD.left + ((i - visibleStart) / Math.max(visibleCount - 1, 1)) * plotW;
         const yFor = p => PAD.top + (1 - (p - minP + pad) / (prRange + 2 * pad)) * plotH;
 
         // RSI panel (below main)
@@ -392,25 +597,45 @@ export default function TechnicalAnalysis() {
 
         // MACD panel
         const macdTop = CH + GAP + RSI_H + GAP;
-        const macdVals = computed.macdHist.filter(v => v != null);
+        const macdVals = computed.macdHist.slice(visibleStart, visibleEnd + 1).filter(v => v != null);
         const macdExtent = macdVals.length ? Math.max(Math.abs(Math.min(...macdVals)), Math.abs(Math.max(...macdVals))) * 1.1 : 1;
         const yForMacd = v => macdTop + PAD.top / 2 + (1 - (v + macdExtent) / (2 * macdExtent)) * (MACD_H - PAD.top / 2 - 8);
 
         // Volume panel
         const volTop = CH + GAP + RSI_H + GAP + MACD_H + GAP;
-        const maxVol = Math.max(...computed.vols.filter(v => v > 0), 1);
+        const maxVol = Math.max(...computed.vols.slice(visibleStart, visibleEnd + 1).filter(v => v > 0), 1);
         const yForVol = v => volTop + (VOL_H - 8) * (1 - v / maxVol);
 
         return { xFor, yFor, yForRsi, yForMacd, yForVol, minP, maxP: maxP + pad, prRange, macdExtent };
-    }, [candles, computed]);
+    }, [candles, computed, visibleStart, visibleEnd, visibleCount, plotW]);
 
-    // ── Hover handler ──────────────────────────────────────────────────────
+    // ── Hover handlers ──────────────────────────────────────────────────────
+    const handleMouseDown = e => {
+        setIsDragging(true);
+        panRef.current = e.clientX;
+    };
+    const handleMouseUp = () => setIsDragging(false);
+    const handleMouseLeave = () => {
+        setIsDragging(false);
+        setHover(null);
+    };
+
     const handleMouseMove = e => {
         if (!svgRef.current || !candles.length) return;
         const rect = svgRef.current.getBoundingClientRect();
+        if (isDragging) {
+            const dx = e.clientX - panRef.current;
+            const candlesMoved = -(dx / rect.width) * (candles.length / zoom) * 0.8;
+            setPan(p => Math.max(0, Math.min(totalCandles - visibleCount, p + candlesMoved)));
+            panRef.current = e.clientX;
+            return;
+        }
+        if (!xFor) return;
+
         const rawX = (e.clientX - rect.left) / rect.width * W;
-        const idx = Math.round((rawX - PAD.left) / (W - PAD.left - PAD.right) * (candles.length - 1));
-        const i = Math.max(0, Math.min(candles.length - 1, idx));
+        const relativeIdx = ((rawX - PAD.left) / plotW) * (visibleCount - 1);
+        const idx = Math.round(relativeIdx + visibleStart);
+        const i = Math.max(visibleStart, Math.min(visibleEnd, idx));
         setHover({ i, x: xFor(i) });
     };
 
@@ -427,15 +652,25 @@ export default function TechnicalAnalysis() {
 
     // ── X-axis labels ──────────────────────────────────────────────────────
     const labelIdxs = candles.length
-        ? [0, Math.floor(candles.length * 0.2), Math.floor(candles.length * 0.4),
-            Math.floor(candles.length * 0.6), Math.floor(candles.length * 0.8), candles.length - 1]
+        ? [
+            Math.floor(visibleStart),
+            Math.floor(visibleStart + visibleCount * 0.2),
+            Math.floor(visibleStart + visibleCount * 0.4),
+            Math.floor(visibleStart + visibleCount * 0.6),
+            Math.floor(visibleStart + visibleCount * 0.8),
+            Math.floor(visibleStart + visibleCount - 1)
+          ].filter(i => i >= 0 && i < candles.length)
         : [];
 
-    const candleBodyW = Math.max(2, Math.min(10, (W - PAD.left - PAD.right) / Math.max(candles.length, 1) * 0.55));
+    const candleBodyW = Math.max(2, Math.min(10, (W - PAD.left - PAD.right) / Math.max(visibleCount, 1) * 0.55));
 
     // ── Render ─────────────────────────────────────────────────────────────
     return (
         <div className="min-h-screen pb-12 bg-bg-primary">
+            {/* Overlay guide modal */}
+            {activePopover && (
+                <OverlayGuideModal overlayKey={activePopover} onClose={() => setActivePopover(null)} />
+            )}
             {/* Header */}
             <header className="sticky top-0 z-40 bg-bg-primary/90 backdrop-blur-xl border-b border-border">
                 <div className="max-w-screen-2xl mx-auto px-6 py-3 flex items-center justify-between gap-4">
@@ -449,7 +684,7 @@ export default function TechnicalAnalysis() {
                                 <Activity className="w-4 h-4 text-accent-cyan" />
                                 {upperSymbol} — Technical Analysis
                             </h1>
-                            <p className="text-xs text-text-muted">Yahoo Finance · {range} candles</p>
+                            <p className="text-xs text-text-muted">{chartSource === 'groww' ? 'Groww' : 'Yahoo Finance'} · {range} candles</p>
                         </div>
                     </div>
                     {/* Range selector */}
@@ -517,448 +752,99 @@ export default function TechnicalAnalysis() {
                             </div>
                         </motion.div>
 
-                        {/* ── Overlay toggles ── */}
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                            <span className="text-text-muted font-medium mr-1">Overlays:</span>
+                        {/* ── Toggles & Controls Row ── */}
+                        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-4">
+                            {/* Overlay toggles */}
+                            <div className="flex flex-nowrap items-center gap-2 text-xs overflow-x-auto pb-0.5 scrollbar-none">
+                                <span className="text-text-muted font-medium mr-1 flex items-center gap-2">
+                                    Overlays:
+                                </span>
                             {[
-                                { key: 'showMAs', state: showMAs, set: setShowMAs, guideSet: setGuideMAs, label: 'MA Lines', color: '#818cf8', tip: 'Moving Averages — SMA 20 and EMA 20 lines that smooth out price action to show the trend direction' },
-                                { key: 'showBB', state: showBB, set: setShowBB, guideSet: setGuideBB, label: 'Bollinger Bands', color: '#f59e0b', tip: 'Bollinger Bands — Upper and lower bands at 2 standard deviations from SMA 20. Narrow bands = low volatility squeeze, wide = high volatility' },
-                                { key: 'showST', state: showST, set: setShowST, guideSet: setGuideST, label: 'SuperTrend', color: '#22c55e', tip: 'SuperTrend — A trailing stop-like line that flips green (bullish) or red (bearish) based on ATR and price direction' },
-                                { key: 'showSR', state: showSR, set: setShowSR, guideSet: setGuideSR, label: 'Support/Resistance', color: '#0ea5e9', tip: 'Support & Resistance — Key horizontal price levels where buying (support) or selling (resistance) pressure is expected' },
-                                { key: 'showFib', state: showFib, set: setShowFib, guideSet: setGuideFib, label: 'Fibonacci', color: '#a78bfa', tip: 'Fibonacci Retracement — Levels at 23.6%, 38.2%, 50%, 61.8% between recent swing high and low where price may reverse' },
-                            ].map(({ key, state, set, guideSet, label, color, tip }) => (
-                                <button key={key} onClick={() => { set(v => { if (!v) guideSet(true); return !v; }); }}
-                                    title={tip}
-                                    className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-all cursor-pointer ${state ? 'border-current' : 'border-border opacity-40'}`}
-                                    style={{ color: state ? color : undefined }}>
-                                    <Dot color={state ? color : '#555'} />
-                                    {label}
-                                </button>
-                            ))}
-                        </div>
+                                { key: 'showMAs', state: showMAs, set: setShowMAs, label: 'MA Lines', color: '#818cf8' },
+                                { key: 'showBB', state: showBB, set: setShowBB, label: 'Bollinger Bands', color: '#f59e0b' },
+                                { key: 'showST', state: showST, set: setShowST, label: 'SuperTrend', color: '#22c55e' },
+                                { key: 'showSR', state: showSR, set: setShowSR, label: 'Support/Resistance', color: '#0ea5e9' },
+                                { key: 'showFib', state: showFib, set: setShowFib, label: 'Fibonacci', color: '#a78bfa' },
+                            ].map(({ key, state, set, label, color }) => {
+                                const info = OVERLAY_INFO[key];
+                                const isOpen = activePopover === key;
+                                return (
+                                    <div key={key} className="relative">
+                                        {/* Unified pill */}
+                                        <div
+                                            className="flex items-center rounded-full border transition-all overflow-hidden"
+                                            style={{ 
+                                                borderColor: state ? color : `${color}40`,
+                                                backgroundColor: state ? `${color}10` : 'transparent',
+                                                color: state ? color : '#888'
+                                            }}
+                                        >
+                                            {/* Label half */}
+                                            <button
+                                                onClick={() => set(v => !v)}
+                                                title={`Toggle ${label} on chart`}
+                                                className="flex items-center gap-1.5 pl-3 pr-2 py-1 whitespace-nowrap cursor-pointer hover:bg-white/5 transition-colors"
+                                            >
+                                                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: state ? color : '#555' }} />
+                                                <span className="font-medium text-xs">{label}</span>
+                                            </button>
 
-                        {/* ── Overlay explanations with animated mini-charts ── */}
-                        {((showSR && guideSR) || (showMAs && guideMAs) || (showBB && guideBB) || (showST && guideST) || (showFib && guideFib)) && (
-                            <div className="space-y-3">
+                                            {/* Divider */}
+                                            <span className="w-px self-stretch" style={{ backgroundColor: state ? `${color}40` : '#ffffff20' }} />
 
-                                {/* ═══════════ SUPPORT & RESISTANCE ═══════════ */}
-                                {showSR && guideSR && (
-                                    <div className="rounded-xl bg-[#0ea5e9]/8 border border-[#0ea5e9]/20 p-4 relative">
-                                        <button onClick={() => setGuideSR(false)} className="absolute top-3 right-3 w-6 h-6 rounded-full bg-white/5 hover:bg-white/15 flex items-center justify-center text-text-muted hover:text-text-highlight transition-all" title="Close guide (overlay stays on chart)">
-                                            <span className="text-sm leading-none">&times;</span>
-                                        </button>
-                                        <div className="flex items-center gap-2 mb-3">
-                                            <Dot color="#0ea5e9" />
-                                            <span className="text-sm font-bold text-[#0ea5e9]">Support &amp; Resistance — How Price Behaves at Key Levels</span>
+                                            {/* ? half */}
+                                            <button
+                                                onClick={() => setActivePopover(isOpen ? null : key)}
+                                                title={`What is ${label}?`}
+                                                className="flex items-center justify-center px-2 py-1 hover:bg-white/5 transition-colors cursor-pointer"
+                                            >
+                                                <HelpCircle className="w-3.5 h-3.5" />
+                                            </button>
                                         </div>
 
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-3">
-                                            {/* ── Support bounce ── */}
-                                            <div className="bg-black/20 rounded-lg p-3">
-                                                <p className="text-xs font-semibold text-[#22c55e] mb-2 text-center">Price Hitting Support (Floor)</p>
-                                                <svg viewBox="0 0 280 110" className="w-full" style={{ maxHeight: 110 }}>
-                                                    {/* grid lines */}
-                                                    <line x1="10" y1="25" x2="270" y2="25" stroke="#ffffff08" strokeWidth="1" />
-                                                    <line x1="10" y1="50" x2="270" y2="50" stroke="#ffffff08" strokeWidth="1" />
-                                                    {/* Support line */}
-                                                    <line x1="10" y1="80" x2="270" y2="80" stroke="#22c55e" strokeWidth="2" strokeDasharray="6,3" opacity="0.7" />
-                                                    <text x="14" y="94" fill="#22c55e" fontSize="9" fontWeight="bold">SUPPORT LEVEL</text>
-                                                    {/* Bounce trail path */}
-                                                    <path d="M20,28 C45,28 55,77 80,45 C100,20 115,77 145,40 C165,15 180,77 210,35 C230,10 248,35 268,25"
-                                                        fill="none" stroke="#06b6d4" strokeWidth="1.5" opacity="0.25" />
-                                                    {/* Bounce highlight zones */}
-                                                    <circle cx="67" cy="77" r="10" fill="#22c55e" opacity="0.08"><animate attributeName="r" values="8;14;8" dur="2s" repeatCount="indefinite" /></circle>
-                                                    <circle cx="132" cy="77" r="10" fill="#22c55e" opacity="0.08"><animate attributeName="r" values="8;14;8" dur="2s" begin="0.6s" repeatCount="indefinite" /></circle>
-                                                    <circle cx="197" cy="77" r="10" fill="#22c55e" opacity="0.08"><animate attributeName="r" values="8;14;8" dur="2s" begin="1.2s" repeatCount="indefinite" /></circle>
-                                                    {/* Bounce arrows */}
-                                                    <text x="63" y="72" fill="#22c55e" fontSize="13" fontWeight="bold" opacity="0.6">&#x2191;</text>
-                                                    <text x="128" y="72" fill="#22c55e" fontSize="13" fontWeight="bold" opacity="0.6">&#x2191;</text>
-                                                    <text x="193" y="72" fill="#22c55e" fontSize="13" fontWeight="bold" opacity="0.6">&#x2191;</text>
-                                                    {/* Animated price ball */}
-                                                    <circle r="5" fill="#06b6d4" stroke="#06b6d4" strokeWidth="1" opacity="0.9">
-                                                        <animateMotion dur="4s" repeatCount="indefinite"
-                                                            path="M20,28 C45,28 55,77 80,45 C100,20 115,77 145,40 C165,15 180,77 210,35 C230,10 248,35 268,25" />
-                                                    </circle>
-                                                    {/* Ball glow trail */}
-                                                    <circle r="8" fill="#06b6d4" opacity="0.15">
-                                                        <animateMotion dur="4s" repeatCount="indefinite"
-                                                            path="M20,28 C45,28 55,77 80,45 C100,20 115,77 145,40 C165,15 180,77 210,35 C230,10 248,35 268,25" />
-                                                    </circle>
-                                                    {/* Label */}
-                                                    <text x="230" y="94" fill="#22c55e" fontSize="8" opacity="0.5">buyers push price up &#x2191;</text>
-                                                </svg>
-                                                <p className="text-[11px] text-text-secondary mt-2 leading-relaxed">
-                                                    <strong className="text-[#22c55e]">Support = a price floor.</strong> Think of it like a trampoline. Every time price falls to this level, buyers jump in and push it back up. The more times it bounces, the stronger the support. Watch for price to slow down and reverse here.
-                                                </p>
-                                            </div>
-
-                                            {/* ── Resistance rejection ── */}
-                                            <div className="bg-black/20 rounded-lg p-3">
-                                                <p className="text-xs font-semibold text-[#ef4444] mb-2 text-center">Price Hitting Resistance (Ceiling)</p>
-                                                <svg viewBox="0 0 280 110" className="w-full" style={{ maxHeight: 110 }}>
-                                                    {/* grid lines */}
-                                                    <line x1="10" y1="55" x2="270" y2="55" stroke="#ffffff08" strokeWidth="1" />
-                                                    <line x1="10" y1="80" x2="270" y2="80" stroke="#ffffff08" strokeWidth="1" />
-                                                    {/* Resistance line */}
-                                                    <line x1="10" y1="25" x2="270" y2="25" stroke="#ef4444" strokeWidth="2" strokeDasharray="6,3" opacity="0.7" />
-                                                    <text x="14" y="18" fill="#ef4444" fontSize="9" fontWeight="bold">RESISTANCE LEVEL</text>
-                                                    {/* Rejection trail path */}
-                                                    <path d="M20,85 C45,85 55,28 80,55 C100,80 115,28 145,60 C165,85 180,28 210,65 C230,90 248,70 268,78"
-                                                        fill="none" stroke="#f59e0b" strokeWidth="1.5" opacity="0.25" />
-                                                    {/* Rejection highlight zones */}
-                                                    <circle cx="67" cy="28" r="10" fill="#ef4444" opacity="0.08"><animate attributeName="r" values="8;14;8" dur="2s" repeatCount="indefinite" /></circle>
-                                                    <circle cx="132" cy="28" r="10" fill="#ef4444" opacity="0.08"><animate attributeName="r" values="8;14;8" dur="2s" begin="0.6s" repeatCount="indefinite" /></circle>
-                                                    <circle cx="197" cy="28" r="10" fill="#ef4444" opacity="0.08"><animate attributeName="r" values="8;14;8" dur="2s" begin="1.2s" repeatCount="indefinite" /></circle>
-                                                    {/* Rejection arrows */}
-                                                    <text x="63" y="42" fill="#ef4444" fontSize="13" fontWeight="bold" opacity="0.6">&#x2193;</text>
-                                                    <text x="128" y="42" fill="#ef4444" fontSize="13" fontWeight="bold" opacity="0.6">&#x2193;</text>
-                                                    <text x="193" y="42" fill="#ef4444" fontSize="13" fontWeight="bold" opacity="0.6">&#x2193;</text>
-                                                    {/* Animated price ball */}
-                                                    <circle r="5" fill="#f59e0b" stroke="#f59e0b" strokeWidth="1" opacity="0.9">
-                                                        <animateMotion dur="4s" repeatCount="indefinite"
-                                                            path="M20,85 C45,85 55,28 80,55 C100,80 115,28 145,60 C165,85 180,28 210,65 C230,90 248,70 268,78" />
-                                                    </circle>
-                                                    {/* Ball glow trail */}
-                                                    <circle r="8" fill="#f59e0b" opacity="0.15">
-                                                        <animateMotion dur="4s" repeatCount="indefinite"
-                                                            path="M20,85 C45,85 55,28 80,55 C100,80 115,28 145,60 C165,85 180,28 210,65 C230,90 248,70 268,78" />
-                                                    </circle>
-                                                    {/* Label */}
-                                                    <text x="220" y="18" fill="#ef4444" fontSize="8" opacity="0.5">sellers push price down &#x2193;</text>
-                                                </svg>
-                                                <p className="text-[11px] text-text-secondary mt-2 leading-relaxed">
-                                                    <strong className="text-[#ef4444]">Resistance = a price ceiling.</strong> Think of it like a glass roof. Price tries to go up but sellers keep pushing it back down. The more times it gets rejected, the stronger the resistance. Price needs a big burst of buying to break through.
-                                                </p>
-                                            </div>
-                                        </div>
-
-                                        {/* ── Breakout / Breakdown ── */}
-                                        <div className="bg-black/20 rounded-lg p-3">
-                                            <p className="text-xs font-semibold text-[#a78bfa] mb-2 text-center">What Happens During a Breakout?</p>
-                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                                {/* Bullish breakout */}
-                                                <div>
-                                                    <svg viewBox="0 0 280 90" className="w-full" style={{ maxHeight: 80 }}>
-                                                        <line x1="10" y1="50" x2="270" y2="50" stroke="#ef4444" strokeWidth="1.5" strokeDasharray="4,3" opacity="0.4" />
-                                                        <text x="14" y="45" fill="#ef4444" fontSize="8" opacity="0.7">Resistance</text>
-                                                        <path d="M20,72 C38,72 48,52 68,62 C82,72 92,52 112,58 C125,65 138,48 155,38 L200,18 L260,10"
-                                                            fill="none" stroke="#22c55e" strokeWidth="1.5" opacity="0.25" />
-                                                        <circle r="4" fill="#22c55e" opacity="0.9">
-                                                            <animateMotion dur="3.5s" repeatCount="indefinite"
-                                                                path="M20,72 C38,72 48,52 68,62 C82,72 92,52 112,58 C125,65 138,48 155,38 L200,18 L260,10" />
-                                                        </circle>
-                                                        <circle r="7" fill="#22c55e" opacity="0.1">
-                                                            <animateMotion dur="3.5s" repeatCount="indefinite"
-                                                                path="M20,72 C38,72 48,52 68,62 C82,72 92,52 112,58 C125,65 138,48 155,38 L200,18 L260,10" />
-                                                        </circle>
-                                                        <text x="170" y="28" fill="#22c55e" fontSize="10" fontWeight="bold">BREAKOUT &#x2191;</text>
-                                                        <text x="170" y="38" fill="#22c55e" fontSize="7" opacity="0.6">strong buying breaks the ceiling</text>
-                                                    </svg>
-                                                    <p className="text-[10px] text-text-muted text-center mt-1">Bullish: Price smashes above resistance &#x2192; big move up</p>
-                                                </div>
-                                                {/* Bearish breakdown */}
-                                                <div>
-                                                    <svg viewBox="0 0 280 90" className="w-full" style={{ maxHeight: 80 }}>
-                                                        <line x1="10" y1="40" x2="270" y2="40" stroke="#22c55e" strokeWidth="1.5" strokeDasharray="4,3" opacity="0.4" />
-                                                        <text x="14" y="52" fill="#22c55e" fontSize="8" opacity="0.7">Support</text>
-                                                        <path d="M20,18 C38,18 48,38 68,28 C82,18 92,38 112,32 C125,22 138,42 155,52 L200,72 L260,82"
-                                                            fill="none" stroke="#ef4444" strokeWidth="1.5" opacity="0.25" />
-                                                        <circle r="4" fill="#ef4444" opacity="0.9">
-                                                            <animateMotion dur="3.5s" repeatCount="indefinite"
-                                                                path="M20,18 C38,18 48,38 68,28 C82,18 92,38 112,32 C125,22 138,42 155,52 L200,72 L260,82" />
-                                                        </circle>
-                                                        <circle r="7" fill="#ef4444" opacity="0.1">
-                                                            <animateMotion dur="3.5s" repeatCount="indefinite"
-                                                                path="M20,18 C38,18 48,38 68,28 C82,18 92,38 112,32 C125,22 138,42 155,52 L200,72 L260,82" />
-                                                        </circle>
-                                                        <text x="165" y="68" fill="#ef4444" fontSize="10" fontWeight="bold">BREAKDOWN &#x2193;</text>
-                                                        <text x="165" y="78" fill="#ef4444" fontSize="7" opacity="0.6">panic selling breaks the floor</text>
-                                                    </svg>
-                                                    <p className="text-[10px] text-text-muted text-center mt-1">Bearish: Price crashes below support &#x2192; big move down</p>
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <p className="text-[10px] text-text-muted mt-2 pl-1">
-                                            &#x1F4A1; <strong>Key takeaway:</strong> Support &amp; resistance are like floors and ceilings. Price usually bounces between them. When it finally breaks through with high volume, expect a big move in that direction. Use these levels to set your stop-loss and profit targets.
-                                        </p>
+                                        {/* popover handled by OverlayGuideModal below */}
                                     </div>
-                                )}
-
-                                {/* ═══════════ MOVING AVERAGES ═══════════ */}
-                                {showMAs && guideMAs && (
-                                    <div className="rounded-xl bg-[#818cf8]/8 border border-[#818cf8]/20 p-4 relative">
-                                        <button onClick={() => setGuideMAs(false)} className="absolute top-3 right-3 w-6 h-6 rounded-full bg-white/5 hover:bg-white/15 flex items-center justify-center text-text-muted hover:text-text-highlight transition-all" title="Close guide (overlay stays on chart)">
-                                            <span className="text-sm leading-none">&times;</span>
-                                        </button>
-                                        <div className="flex items-center gap-2 mb-3">
-                                            <Dot color="#818cf8" />
-                                            <span className="text-sm font-bold text-[#818cf8]">Moving Averages — Your Trend GPS</span>
-                                        </div>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                            <div className="bg-black/20 rounded-lg p-3">
-                                                <p className="text-xs font-semibold text-[#818cf8] mb-2 text-center">Price vs Moving Average</p>
-                                                <svg viewBox="0 0 280 100" className="w-full" style={{ maxHeight: 100 }}>
-                                                    {/* MA line (smooth) */}
-                                                    <path d="M15,65 C50,62 90,55 140,50 C190,45 230,42 270,38"
-                                                        fill="none" stroke="#818cf8" strokeWidth="2" opacity="0.6" />
-                                                    <text x="272" y="36" fill="#818cf8" fontSize="8" fontWeight="bold">MA</text>
-                                                    {/* Price line (zigzag) crossing above and below */}
-                                                    <path d="M15,75 C30,55 45,70 65,45 C80,65 100,35 120,55 C140,30 155,45 175,25 C190,40 210,20 235,35 C250,22 265,30 270,22"
-                                                        fill="none" stroke="#06b6d4" strokeWidth="1.5" opacity="0.25" />
-                                                    {/* Animated price ball */}
-                                                    <circle r="4" fill="#06b6d4" opacity="0.9">
-                                                        <animateMotion dur="5s" repeatCount="indefinite"
-                                                            path="M15,75 C30,55 45,70 65,45 C80,65 100,35 120,55 C140,30 155,45 175,25 C190,40 210,20 235,35 C250,22 265,30 270,22" />
-                                                    </circle>
-                                                    <circle r="7" fill="#06b6d4" opacity="0.1">
-                                                        <animateMotion dur="5s" repeatCount="indefinite"
-                                                            path="M15,75 C30,55 45,70 65,45 C80,65 100,35 120,55 C140,30 155,45 175,25 C190,40 210,20 235,35 C250,22 265,30 270,22" />
-                                                    </circle>
-                                                    {/* Cross-over annotations */}
-                                                    <text x="95" y="30" fill="#22c55e" fontSize="8" fontWeight="bold">Price crosses ABOVE &#x2192; Bullish &#x2191;</text>
-                                                    <text x="20" y="88" fill="#ef4444" fontSize="8" fontWeight="bold">Price BELOW MA &#x2192; Bearish &#x2193;</text>
-                                                </svg>
-                                            </div>
-                                            <div className="flex flex-col justify-center">
-                                                <p className="text-[11px] text-text-secondary leading-relaxed">
-                                                    <strong className="text-[#818cf8]">Think of a moving average as a smoothed-out version of the price.</strong> It cuts through the daily noise and shows you where the trend is actually heading.
-                                                </p>
-                                                <div className="mt-2 space-y-1.5">
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#22c55e] text-sm mt-0.5">&#x2191;</span>
-                                                        <span className="text-[11px] text-text-secondary">Price <strong className="text-[#22c55e]">above</strong> the MA line = uptrend (buyers winning)</span>
-                                                    </div>
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#ef4444] text-sm mt-0.5">&#x2193;</span>
-                                                        <span className="text-[11px] text-text-secondary">Price <strong className="text-[#ef4444]">below</strong> the MA line = downtrend (sellers winning)</span>
-                                                    </div>
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#f59e0b] text-sm mt-0.5">&#x21C5;</span>
-                                                        <span className="text-[11px] text-text-secondary">Price <strong className="text-[#f59e0b]">crossing</strong> the MA = possible trend change coming</span>
-                                                    </div>
-                                                </div>
-                                                <p className="text-[10px] text-text-muted mt-2">
-                                                    SMA 20 = average of last 20 days (slower). EMA 20 = weighted average (reacts faster to recent price).
-                                                </p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* ═══════════ BOLLINGER BANDS ═══════════ */}
-                                {showBB && guideBB && (
-                                    <div className="rounded-xl bg-[#f59e0b]/8 border border-[#f59e0b]/20 p-4 relative">
-                                        <button onClick={() => setGuideBB(false)} className="absolute top-3 right-3 w-6 h-6 rounded-full bg-white/5 hover:bg-white/15 flex items-center justify-center text-text-muted hover:text-text-highlight transition-all" title="Close guide (overlay stays on chart)">
-                                            <span className="text-sm leading-none">&times;</span>
-                                        </button>
-                                        <div className="flex items-center gap-2 mb-3">
-                                            <Dot color="#f59e0b" />
-                                            <span className="text-sm font-bold text-[#f59e0b]">Bollinger Bands — Volatility Radar</span>
-                                        </div>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                            <div className="bg-black/20 rounded-lg p-3">
-                                                <p className="text-xs font-semibold text-[#f59e0b] mb-2 text-center">Price Bouncing Between Bands</p>
-                                                <svg viewBox="0 0 280 100" className="w-full" style={{ maxHeight: 100 }}>
-                                                    {/* Upper band */}
-                                                    <path d="M15,18 C60,20 100,15 140,20 C180,18 220,22 270,16" fill="none" stroke="#f59e0b" strokeWidth="1.5" opacity="0.5" strokeDasharray="4,2" />
-                                                    <text x="272" y="16" fill="#f59e0b" fontSize="7" opacity="0.7">Upper</text>
-                                                    {/* Middle band */}
-                                                    <path d="M15,50 C60,48 100,50 140,48 C180,50 220,48 270,50" fill="none" stroke="#f59e0b" strokeWidth="1" opacity="0.3" strokeDasharray="3,3" />
-                                                    {/* Lower band */}
-                                                    <path d="M15,82 C60,80 100,85 140,80 C180,82 220,78 270,84" fill="none" stroke="#f59e0b" strokeWidth="1.5" opacity="0.5" strokeDasharray="4,2" />
-                                                    <text x="272" y="86" fill="#f59e0b" fontSize="7" opacity="0.7">Lower</text>
-                                                    {/* Band fill */}
-                                                    <path d="M15,18 C60,20 100,15 140,20 C180,18 220,22 270,16 L270,84 C220,78 180,82 140,80 C100,85 60,80 15,82 Z"
-                                                        fill="#f59e0b" opacity="0.04" />
-                                                    {/* Price bouncing path */}
-                                                    <path d="M20,50 C35,50 45,22 65,40 C80,55 90,80 110,55 C125,35 135,22 155,45 C170,60 180,80 200,50 C215,30 225,22 245,42 C260,55 268,45 275,48"
-                                                        fill="none" stroke="#06b6d4" strokeWidth="1.2" opacity="0.2" />
-                                                    {/* Animated ball */}
-                                                    <circle r="4" fill="#06b6d4" opacity="0.9">
-                                                        <animateMotion dur="5s" repeatCount="indefinite"
-                                                            path="M20,50 C35,50 45,22 65,40 C80,55 90,80 110,55 C125,35 135,22 155,45 C170,60 180,80 200,50 C215,30 225,22 245,42 C260,55 268,45 275,48" />
-                                                    </circle>
-                                                    {/* Touch annotations */}
-                                                    <text x="40" y="14" fill="#ef4444" fontSize="7" opacity="0.7">overbought</text>
-                                                    <text x="85" y="96" fill="#22c55e" fontSize="7" opacity="0.7">oversold</text>
-                                                </svg>
-                                            </div>
-                                            <div className="flex flex-col justify-center">
-                                                <p className="text-[11px] text-text-secondary leading-relaxed">
-                                                    <strong className="text-[#f59e0b]">Imagine two rubber bands around price — one above, one below.</strong> They expand when volatile, squeeze tight when calm.
-                                                </p>
-                                                <div className="mt-2 space-y-1.5">
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#ef4444] text-sm mt-0.5">&#x25B2;</span>
-                                                        <span className="text-[11px] text-text-secondary">Price touches <strong className="text-[#ef4444]">upper band</strong> = might be overheated, could pull back</span>
-                                                    </div>
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#22c55e] text-sm mt-0.5">&#x25BC;</span>
-                                                        <span className="text-[11px] text-text-secondary">Price touches <strong className="text-[#22c55e]">lower band</strong> = might be cheap, could bounce up</span>
-                                                    </div>
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#a78bfa] text-sm mt-0.5">&#x25C0;&#x25B6;</span>
-                                                        <span className="text-[11px] text-text-secondary">Bands <strong className="text-[#a78bfa]">squeeze tight</strong> = calm before the storm, big move coming soon!</span>
-                                                    </div>
-                                                </div>
-                                                <p className="text-[10px] text-text-muted mt-2">~95% of all price action stays within the bands.</p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* ═══════════ SUPERTREND ═══════════ */}
-                                {showST && guideST && (
-                                    <div className="rounded-xl bg-[#22c55e]/8 border border-[#22c55e]/20 p-4 relative">
-                                        <button onClick={() => setGuideST(false)} className="absolute top-3 right-3 w-6 h-6 rounded-full bg-white/5 hover:bg-white/15 flex items-center justify-center text-text-muted hover:text-text-highlight transition-all" title="Close guide (overlay stays on chart)">
-                                            <span className="text-sm leading-none">&times;</span>
-                                        </button>
-                                        <div className="flex items-center gap-2 mb-3">
-                                            <Dot color="#22c55e" />
-                                            <span className="text-sm font-bold text-[#22c55e]">SuperTrend — Your Trend Traffic Light</span>
-                                        </div>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                            <div className="bg-black/20 rounded-lg p-3">
-                                                <p className="text-xs font-semibold text-[#22c55e] mb-2 text-center">Green = Go &nbsp;|&nbsp; Red = Stop</p>
-                                                <svg viewBox="0 0 280 100" className="w-full" style={{ maxHeight: 100 }}>
-                                                    {/* Green SuperTrend line (below price) */}
-                                                    <path d="M15,70 C40,68 70,65 100,62 C120,60 135,58 145,56"
-                                                        fill="none" stroke="#22c55e" strokeWidth="2.5" opacity="0.7" />
-                                                    {/* Flip point */}
-                                                    <circle cx="145" cy="50" r="6" fill="#f59e0b" opacity="0.3">
-                                                        <animate attributeName="r" values="4;8;4" dur="1.5s" repeatCount="indefinite" />
-                                                    </circle>
-                                                    <circle cx="145" cy="50" r="3" fill="#f59e0b" opacity="0.8" />
-                                                    <text x="133" y="42" fill="#f59e0b" fontSize="7" fontWeight="bold">FLIP!</text>
-                                                    {/* Red SuperTrend line (above price) */}
-                                                    <path d="M145,44 C155,40 170,35 195,30 C220,25 250,22 270,20"
-                                                        fill="none" stroke="#ef4444" strokeWidth="2.5" opacity="0.7" />
-                                                    {/* Price line */}
-                                                    <path d="M15,55 C40,50 70,45 100,42 C120,40 135,38 145,50 C160,58 180,55 200,60 C230,65 256,68 270,70"
-                                                        fill="none" stroke="#06b6d4" strokeWidth="1.2" opacity="0.25" />
-                                                    {/* Animated price ball */}
-                                                    <circle r="4" fill="#06b6d4" opacity="0.9">
-                                                        <animateMotion dur="5s" repeatCount="indefinite"
-                                                            path="M15,55 C40,50 70,45 100,42 C120,40 135,38 145,50 C160,58 180,55 200,60 C230,65 256,68 270,70" />
-                                                    </circle>
-                                                    {/* Zone labels */}
-                                                    <text x="30" y="90" fill="#22c55e" fontSize="9" fontWeight="bold">&#x2705; BULLISH ZONE</text>
-                                                    <text x="170" y="90" fill="#ef4444" fontSize="9" fontWeight="bold">&#x1F6D1; BEARISH ZONE</text>
-                                                </svg>
-                                            </div>
-                                            <div className="flex flex-col justify-center">
-                                                <p className="text-[11px] text-text-secondary leading-relaxed">
-                                                    <strong className="text-[#22c55e]">Think of SuperTrend as a traffic signal for your trades.</strong> It draws a line that follows price and flips color.
-                                                </p>
-                                                <div className="mt-2 space-y-1.5">
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#22c55e] text-sm mt-0.5">&#x25CF;</span>
-                                                        <span className="text-[11px] text-text-secondary"><strong className="text-[#22c55e]">Green line below price</strong> = uptrend is on, safe to hold or buy</span>
-                                                    </div>
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#ef4444] text-sm mt-0.5">&#x25CF;</span>
-                                                        <span className="text-[11px] text-text-secondary"><strong className="text-[#ef4444]">Red line above price</strong> = downtrend is on, be cautious</span>
-                                                    </div>
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#f59e0b] text-sm mt-0.5">&#x26A0;</span>
-                                                        <span className="text-[11px] text-text-secondary"><strong className="text-[#f59e0b]">Flip point</strong> = possible entry or exit signal</span>
-                                                    </div>
-                                                </div>
-                                                <p className="text-[10px] text-text-muted mt-2">Works great in trending markets. Less reliable when price is going sideways.</p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-
-                                {/* ═══════════ FIBONACCI ═══════════ */}
-                                {showFib && guideFib && (
-                                    <div className="rounded-xl bg-[#a78bfa]/8 border border-[#a78bfa]/20 p-4 relative">
-                                        <button onClick={() => setGuideFib(false)} className="absolute top-3 right-3 w-6 h-6 rounded-full bg-white/5 hover:bg-white/15 flex items-center justify-center text-text-muted hover:text-text-highlight transition-all" title="Close guide (overlay stays on chart)">
-                                            <span className="text-sm leading-none">&times;</span>
-                                        </button>
-                                        <div className="flex items-center gap-2 mb-3">
-                                            <Dot color="#a78bfa" />
-                                            <span className="text-sm font-bold text-[#a78bfa]">Fibonacci Retracement — Where Pullbacks Pause</span>
-                                        </div>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                            <div className="bg-black/20 rounded-lg p-3">
-                                                <p className="text-xs font-semibold text-[#a78bfa] mb-2 text-center">Price Pulling Back to Fib Levels</p>
-                                                <svg viewBox="0 0 280 110" className="w-full" style={{ maxHeight: 110 }}>
-                                                    {/* Fib levels */}
-                                                    <line x1="10" y1="12" x2="270" y2="12" stroke="#a78bfa" strokeWidth="0.8" opacity="0.3" strokeDasharray="4,4" />
-                                                    <text x="272" y="15" fill="#a78bfa" fontSize="7" opacity="0.6">0% (Top)</text>
-                                                    <line x1="10" y1="35" x2="270" y2="35" stroke="#a78bfa" strokeWidth="0.8" opacity="0.3" strokeDasharray="4,4" />
-                                                    <text x="272" y="38" fill="#a78bfa" fontSize="7" opacity="0.6">23.6%</text>
-                                                    <line x1="10" y1="50" x2="270" y2="50" stroke="#a78bfa" strokeWidth="1.2" opacity="0.5" strokeDasharray="4,4" />
-                                                    <text x="272" y="53" fill="#a78bfa" fontSize="7" fontWeight="bold">38.2%</text>
-                                                    <line x1="10" y1="60" x2="270" y2="60" stroke="#f59e0b" strokeWidth="1.2" opacity="0.5" strokeDasharray="4,4" />
-                                                    <text x="272" y="63" fill="#f59e0b" fontSize="7" fontWeight="bold">50%</text>
-                                                    <line x1="10" y1="72" x2="270" y2="72" stroke="#f59e0b" strokeWidth="1.2" opacity="0.5" strokeDasharray="4,4" />
-                                                    <text x="272" y="75" fill="#f59e0b" fontSize="7" fontWeight="bold">61.8% &#x2B50;</text>
-                                                    <line x1="10" y1="98" x2="270" y2="98" stroke="#a78bfa" strokeWidth="0.8" opacity="0.3" strokeDasharray="4,4" />
-                                                    <text x="272" y="101" fill="#a78bfa" fontSize="7" opacity="0.6">100% (Bottom)</text>
-                                                    {/* Uptrend then pullback path */}
-                                                    <path d="M15,95 C35,85 55,60 80,40 C100,20 115,12 130,12 L145,12 C155,18 165,35 175,50 C182,55 185,50 190,45 C200,35 215,25 235,18 C250,12 265,10 270,8"
-                                                        fill="none" stroke="#06b6d4" strokeWidth="1.5" opacity="0.25" />
-                                                    {/* Animated ball */}
-                                                    <circle r="4" fill="#06b6d4" opacity="0.9">
-                                                        <animateMotion dur="5s" repeatCount="indefinite"
-                                                            path="M15,95 C35,85 55,60 80,40 C100,20 115,12 130,12 L145,12 C155,18 165,35 175,50 C182,55 185,50 190,45 C200,35 215,25 235,18 C250,12 265,10 270,8" />
-                                                    </circle>
-                                                    <circle r="7" fill="#06b6d4" opacity="0.1">
-                                                        <animateMotion dur="5s" repeatCount="indefinite"
-                                                            path="M15,95 C35,85 55,60 80,40 C100,20 115,12 130,12 L145,12 C155,18 165,35 175,50 C182,55 185,50 190,45 C200,35 215,25 235,18 C250,12 265,10 270,8" />
-                                                    </circle>
-                                                    {/* Pullback annotation */}
-                                                    <text x="142" y="8" fill="#ef4444" fontSize="7" opacity="0.8">&#x2190; peak</text>
-                                                    <text x="160" y="60" fill="#22c55e" fontSize="7" opacity="0.8">pullback &#x2192; bounce!</text>
-                                                    {/* Bounce zone highlight */}
-                                                    <rect x="160" y="48" width="30" height="14" rx="3" fill="#22c55e" opacity="0.06">
-                                                        <animate attributeName="opacity" values="0.03;0.1;0.03" dur="2s" repeatCount="indefinite" />
-                                                    </rect>
-                                                </svg>
-                                            </div>
-                                            <div className="flex flex-col justify-center">
-                                                <p className="text-[11px] text-text-secondary leading-relaxed">
-                                                    <strong className="text-[#a78bfa]">After a big move up, price usually pulls back before going higher.</strong> Fibonacci levels tell you where it&apos;s likely to pause or bounce.
-                                                </p>
-                                                <div className="mt-2 space-y-1.5">
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#a78bfa] text-sm mt-0.5">&#x2022;</span>
-                                                        <span className="text-[11px] text-text-secondary"><strong>38.2%</strong> — most common bounce zone (shallow pullback)</span>
-                                                    </div>
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#f59e0b] text-sm mt-0.5">&#x2022;</span>
-                                                        <span className="text-[11px] text-text-secondary"><strong>50%</strong> — the halfway mark, psychological level</span>
-                                                    </div>
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#f59e0b] text-sm mt-0.5">&#x2B50;</span>
-                                                        <span className="text-[11px] text-text-secondary"><strong>61.8%</strong> — the &quot;golden ratio&quot;, the last strong bounce level</span>
-                                                    </div>
-                                                    <div className="flex items-start gap-2">
-                                                        <span className="text-[#ef4444] text-sm mt-0.5">&#x26A0;</span>
-                                                        <span className="text-[11px] text-text-secondary">Breaks below 61.8% &#x2192; the uptrend might be over</span>
-                                                    </div>
-                                                </div>
-                                                <p className="text-[10px] text-text-muted mt-2">In uptrends, look for pullbacks to 38.2–50% as buying opportunities.</p>
-                                            </div>
-                                        </div>
-                                    </div>
-                                )}
-
+                                );
+                            })}
                             </div>
-                        )}
+
+                            {/* Zoom & Pan Controls */}
+                            <div className="flex items-center gap-1 bg-bg-card border border-border rounded-lg p-1 shadow-sm shrink-0 ml-auto">
+                                <button onClick={() => setZoom(z => Math.min(10, z + 0.5))} className="p-1 hover:bg-white/10 rounded text-text-muted hover:text-text-primary flex-shrink-0" title="Zoom In">
+                                    <span className="font-mono text-sm leading-none block px-1">+</span>
+                                </button>
+                                <button onClick={() => { setZoom(1); setPan(0); }} className="p-1 px-2 hover:bg-white/10 rounded text-text-muted hover:text-text-primary text-xs font-semibold whitespace-nowrap" title="Reset Zoom">
+                                    Reset
+                                </button>
+                                <button onClick={() => setZoom(z => Math.max(1, z - 0.5))} className="p-1 hover:bg-white/10 rounded text-text-muted hover:text-text-primary flex-shrink-0" title="Zoom Out">
+                                    <span className="font-mono text-sm leading-none block px-1">-</span>
+                                </button>
+                            </div>
+                        </div>
 
                         {/* ── Main chart panel ── */}
                         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }}
-                            className="glass-card p-3 overflow-x-auto">
+                            className="glass-card p-3 overflow-x-auto relative">
+                            
+                            {/* Clicked Line Pill Toast */}
+                            {clickedLine && (
+                                <motion.div initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }}
+                                    className="absolute top-4 left-1/2 -translate-x-1/2 z-10 bg-bg-card border shadow-xl rounded-xl px-4 py-2 flex items-center gap-2"
+                                    style={{ borderColor: clickedLine.type === 'Support' ? '#22c55e40' : '#ef444440' }}>
+                                    <span className="text-xs font-semibold" style={{ color: clickedLine.type === 'Support' ? '#22c55e' : '#ef4444' }}>{clickedLine.type}:</span>
+                                    <span className="text-sm font-bold text-text-highlight">₹{clickedLine.price.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</span>
+                                    <button onClick={() => setClickedLine(null)} className="ml-2 text-text-muted hover:text-text-primary">×</button>
+                                </motion.div>
+                            )}
+
                             <svg ref={svgRef}
                                 viewBox={`0 0 ${W} ${totalH}`}
-                                className="w-full cursor-crosshair select-none"
-                                style={{ minWidth: 600 }}
+                                className={`w-full select-none ${isDragging ? 'cursor-grabbing' : 'cursor-crosshair'}`}
+                                style={{ minWidth: 600, touchAction: 'none' }}
+                                onMouseDown={handleMouseDown}
+                                onMouseUp={handleMouseUp}
                                 onMouseMove={handleMouseMove}
-                                onMouseLeave={() => setHover(null)}
+                                onMouseLeave={handleMouseLeave}
                             >
                                 {/* ── Defs ── */}
                                 <defs>
@@ -1011,13 +897,18 @@ export default function TechnicalAnalysis() {
                                     const y = yFor(f.price);
                                     if (y < PAD.top || y > CH - PAD.bottom) return null;
                                     const isKey = [0.382, 0.5, 0.618].includes(f.ratio);
+                                    const labelText = f.label;
                                     return (
                                         <g key={i}>
                                             <line x1={PAD.left} x2={W - PAD.right} y1={y} y2={y}
-                                                stroke="#a78bfa" strokeWidth={isKey ? 1 : 0.5}
-                                                strokeOpacity={isKey ? 0.5 : 0.25} strokeDasharray="4,4" />
-                                            <text x={W - PAD.right + 4} y={y + 3} fontSize="8" fill="#a78bfa" opacity="0.7">
-                                                {f.label}
+                                                stroke="#a78bfa" strokeWidth={isKey ? 1.5 : 1}
+                                                strokeOpacity={isKey ? 0.7 : 0.4} strokeDasharray={isKey ? "6,3" : "4,4"} />
+                                            {/* Background pill for readability */}
+                                            <rect x={W - PAD.right + 2} y={y - 6} width={labelText.length * 5.5 + 6} height={13}
+                                                rx={3} fill="#1a1a2e" fillOpacity="0.85" stroke="#a78bfa" strokeWidth={isKey ? 0.8 : 0.4} strokeOpacity={isKey ? 0.6 : 0.3} />
+                                            <text x={W - PAD.right + 5} y={y + 3} fontSize={isKey ? 10 : 9}
+                                                fill="#a78bfa" opacity={isKey ? 1.0 : 0.85} fontWeight={isKey ? 'bold' : 'normal'}>
+                                                {labelText}
                                             </text>
                                         </g>
                                     );
@@ -1026,13 +917,19 @@ export default function TechnicalAnalysis() {
                                 {/* ── Support levels ── */}
                                 {showSR && computed.supports.map((s, i) => {
                                     const y = yFor(s.price);
-                                    if (y < PAD.top || y > CH - PAD.bottom) return null;
+                                    // Clamp to chart area — allow levels slightly outside visible range
+                                    const yClamp = Math.max(PAD.top - 5, Math.min(CH - PAD.bottom + 5, y));
+                                    // Only hide if VERY far outside (more than 15% of chart height)
+                                    if (y < PAD.top - CH * 0.15 || y > CH - PAD.bottom + CH * 0.15) return null;
+                                    const isOffscreen = y < PAD.top || y > CH - PAD.bottom;
                                     return (
-                                        <g key={i}>
-                                            <line x1={PAD.left} x2={W - PAD.right} y1={y} y2={y}
-                                                stroke="#22c55e" strokeWidth="1" strokeOpacity="0.45" strokeDasharray="6,3" />
-                                            <text x={PAD.left + 4} y={y - 3} fontSize="9" fill="#22c55e" opacity="0.8">
-                                                S {fmtP(s.price)}
+                                        <g key={`s-${i}`} onClick={() => setClickedLine({ type: 'Support', price: s.price })} className="cursor-pointer hover:opacity-100 transition-opacity" opacity={isOffscreen ? '0.35' : '0.6'}>
+                                            <line x1={PAD.left} x2={W - PAD.right} y1={yClamp} y2={yClamp}
+                                                stroke="#22c55e" strokeWidth={isOffscreen ? '1' : '2'} strokeDasharray="6,3" />
+                                            {/* Invisible thicker line for easier clicking */}
+                                            <line x1={PAD.left} x2={W - PAD.right} y1={yClamp} y2={yClamp} stroke="transparent" strokeWidth="15" />
+                                            <text x={PAD.left + 4} y={yClamp - 3} fontSize="9" fill="#22c55e" fontWeight="bold">
+                                                S{i + 1} {fmtP(s.price)}
                                             </text>
                                         </g>
                                     );
@@ -1041,13 +938,17 @@ export default function TechnicalAnalysis() {
                                 {/* ── Resistance levels ── */}
                                 {showSR && computed.resistances.map((r, i) => {
                                     const y = yFor(r.price);
-                                    if (y < PAD.top || y > CH - PAD.bottom) return null;
+                                    const yClamp = Math.max(PAD.top - 5, Math.min(CH - PAD.bottom + 5, y));
+                                    if (y < PAD.top - CH * 0.15 || y > CH - PAD.bottom + CH * 0.15) return null;
+                                    const isOffscreen = y < PAD.top || y > CH - PAD.bottom;
                                     return (
-                                        <g key={i}>
-                                            <line x1={PAD.left} x2={W - PAD.right} y1={y} y2={y}
-                                                stroke="#ef4444" strokeWidth="1" strokeOpacity="0.45" strokeDasharray="6,3" />
-                                            <text x={PAD.left + 4} y={y - 3} fontSize="9" fill="#ef4444" opacity="0.8">
-                                                R {fmtP(r.price)}
+                                        <g key={`r-${i}`} onClick={() => setClickedLine({ type: 'Resistance', price: r.price })} className="cursor-pointer hover:opacity-100 transition-opacity" opacity={isOffscreen ? '0.35' : '0.6'}>
+                                            <line x1={PAD.left} x2={W - PAD.right} y1={yClamp} y2={yClamp}
+                                                stroke="#ef4444" strokeWidth={isOffscreen ? '1' : '2'} strokeDasharray="6,3" />
+                                            {/* Invisible thicker line for easier clicking */}
+                                            <line x1={PAD.left} x2={W - PAD.right} y1={yClamp} y2={yClamp} stroke="transparent" strokeWidth="15" />
+                                            <text x={PAD.left + 4} y={yClamp - 3} fontSize="9" fill="#ef4444" fontWeight="bold">
+                                                R{i + 1} {fmtP(r.price)}
                                             </text>
                                         </g>
                                     );
@@ -1058,15 +959,15 @@ export default function TechnicalAnalysis() {
                                     <g clipPath="url(#mainClip)">
                                         {/* Upper band */}
                                         <polyline
-                                            points={makePolyline(computed.bb.map(b => b.upper), xFor, yFor)}
+                                            points={scopedPolyline(computed.bb.map(b => b.upper), yFor)}
                                             fill="none" stroke="#f59e0b" strokeWidth="0.8" strokeOpacity="0.5" />
                                         {/* Lower band */}
                                         <polyline
-                                            points={makePolyline(computed.bb.map(b => b.lower), xFor, yFor)}
+                                            points={scopedPolyline(computed.bb.map(b => b.lower), yFor)}
                                             fill="none" stroke="#f59e0b" strokeWidth="0.8" strokeOpacity="0.5" />
                                         {/* Middle band (SMA20) */}
                                         <polyline
-                                            points={makePolyline(computed.bb.map(b => b.mid), xFor, yFor)}
+                                            points={scopedPolyline(computed.bb.map(b => b.mid), yFor)}
                                             fill="none" stroke="#f59e0b" strokeWidth="0.5" strokeOpacity="0.3"
                                             strokeDasharray="3,2" />
                                     </g>
@@ -1074,7 +975,7 @@ export default function TechnicalAnalysis() {
 
                                 {/* ── SuperTrend line ── */}
                                 {showST && candles.map((c, i) => {
-                                    if (i === 0 || computed.stDir[i] == null) return null;
+                                    if (!inView(i) || i === 0 || computed.stDir[i] == null) return null;
                                     const col = computed.stDir[i] === 1 ? '#22c55e' : '#ef4444';
                                     // Only draw ST dot at transition points
                                     const x2 = xFor(i);
@@ -1087,19 +988,20 @@ export default function TechnicalAnalysis() {
                                 {/* ── Moving Averages ── */}
                                 {showMAs && (
                                     <g clipPath="url(#mainClip)">
-                                        <polyline points={makePolyline(computed.ema9, xFor, yFor)}
+                                        <polyline points={scopedPolyline(computed.ema9, yFor)}
                                             fill="none" stroke="#818cf8" strokeWidth="1" strokeOpacity="0.8" />
-                                        <polyline points={makePolyline(computed.ema21, xFor, yFor)}
+                                        <polyline points={scopedPolyline(computed.ema21, yFor)}
                                             fill="none" stroke="#f472b6" strokeWidth="1" strokeOpacity="0.8" />
-                                        <polyline points={makePolyline(computed.sma50, xFor, yFor)}
+                                        <polyline points={scopedPolyline(computed.sma50, yFor)}
                                             fill="none" stroke="#fbbf24" strokeWidth="1.5" strokeOpacity="0.7" />
-                                        <polyline points={makePolyline(computed.sma200, xFor, yFor)}
+                                        <polyline points={scopedPolyline(computed.sma200, yFor)}
                                             fill="none" stroke="#ef4444" strokeWidth="1.5" strokeOpacity="0.7" />
                                     </g>
                                 )}
 
                                 {/* ── Candlesticks ── */}
                                 {candles.map((c, i) => {
+                                    if (!inView(i)) return null;
                                     const open = c.open ?? c.close;
                                     const high = c.high ?? c.close;
                                     const low = c.low ?? c.close;
@@ -1146,7 +1048,7 @@ export default function TechnicalAnalysis() {
                                             ))}
                                             {/* RSI line */}
                                             <polyline
-                                                points={makePolyline(computed.rsi, xFor, yForRsi)}
+                                                points={scopedPolyline(computed.rsi, yForRsi)}
                                                 fill="none" stroke="#a78bfa" strokeWidth="1.5" strokeLinejoin="round" />
                                             {/* Current RSI right label */}
                                             {computed.lastRsi != null && (
@@ -1174,7 +1076,7 @@ export default function TechnicalAnalysis() {
                                                 stroke="#ffffff18" strokeWidth="1" />
                                             {/* MACD histogram bars */}
                                             {computed.macdHist.map((v, i) => {
-                                                if (v == null) return null;
+                                                if (!inView(i) || v == null) return null;
                                                 const x = xFor(i);
                                                 const y0 = yForMacd(0);
                                                 const y1 = yForMacd(v);
@@ -1187,10 +1089,10 @@ export default function TechnicalAnalysis() {
                                                 );
                                             })}
                                             {/* MACD line */}
-                                            <polyline points={makePolyline(computed.macdLine, xFor, yForMacd)}
+                                            <polyline points={scopedPolyline(computed.macdLine, yForMacd)}
                                                 fill="none" stroke="#06b6d4" strokeWidth="1.2" strokeLinejoin="round" />
                                             {/* Signal line */}
-                                            <polyline points={makePolyline(computed.signalLine, xFor, yForMacd)}
+                                            <polyline points={scopedPolyline(computed.signalLine, yForMacd)}
                                                 fill="none" stroke="#f59e0b" strokeWidth="1" strokeDasharray="3,2" strokeLinejoin="round" />
                                         </g>
                                     );
@@ -1207,7 +1109,7 @@ export default function TechnicalAnalysis() {
                                             <text x={PAD.left - 6} y={panelTop + 12} textAnchor="end"
                                                 fontSize="9" fill="#94a3b8" fontWeight="bold">VOL</text>
                                             {computed.vols.map((v, i) => {
-                                                if (!v) return null;
+                                                if (!inView(i) || !v) return null;
                                                 const isBull = candles[i].close >= (candles[i].open ?? candles[i].close);
                                                 const barH = (v / maxVol) * (VOL_H - 8);
                                                 return (

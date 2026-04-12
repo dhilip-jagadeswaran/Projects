@@ -12,6 +12,7 @@
 
 import express from 'express';
 import cors from 'cors';
+import compression from 'compression';
 import { spawn } from 'child_process';
 import { createInterface } from 'readline';
 import { randomUUID } from 'crypto';
@@ -26,6 +27,7 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT || 3001;
 app.use(cors());
+app.use(compression());
 app.use(express.json());
 
 // ─── Google OAuth Config (loaded from .env via --env-file) ───────────────────
@@ -846,16 +848,19 @@ app.get('/api/nse/etf', async (req, res) => {
             return res.json({ success: true, data: cachedResult });
         }
 
-        // NSE /api/etf returns ALL ETFs — find the one matching our symbol
+        // NSE /api/etf returns ALL ETFs — cache the full list (changes at most daily)
         let row = null, meta = {};
         try {
-            const etfPromise = nseGet(`/api/etf`);
-            const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('NSE ETF timeout')), 8000));
-            const data = await Promise.race([etfPromise, timeoutPromise]);
-            // Find exact symbol match in the data array
-            if (Array.isArray(data?.data)) {
-                row = data.data.find(r => r.symbol === symbol) || null;
+            const listCk = 'nse_etf_full_list';
+            let allEtfs = cacheGet(listCk);
+            if (!allEtfs) {
+                const etfPromise = nseGet(`/api/etf`);
+                const timeoutPromise = new Promise((_, reject) => setTimeout(() => reject(new Error('NSE ETF timeout')), 8000));
+                const data = await Promise.race([etfPromise, timeoutPromise]);
+                allEtfs = Array.isArray(data?.data) ? data.data : [];
+                if (allEtfs.length > 0) cacheSet(listCk, allEtfs, getSmartTTL(1800000)); // 30min base, smart-extended
             }
+            row = allEtfs.find(r => r.symbol === symbol) || null;
             meta = (row && row.meta) ? row.meta : {};
         } catch (fetchErr) {
             console.warn(`⚠️  NSE ETF list fetch failed for ${symbol}: ${fetchErr.message}`);
@@ -1591,12 +1596,23 @@ function normalizeStockSearch(raw) {
 /** Normalize curate_symbols matches */
 function normalizeCurateMatches(raw, entityType) {
     const matches = raw?.result?.matches || [];
-    return matches.map(m => ({
-        symbol: m.symbol || m.company_short_name || '',
-        name: m.title || m.company_short_name || '',
-        exchange: m.exchange || 'NSE',
-        type: entityType,
-    })).filter(m => m.symbol);
+    // Determine type from groww_contract_id prefix + entity_type field
+    // GIDX* = Index (reliable), GETF* = ETF (reliable), GSTK* = Stock OR ETF (ambiguous)
+    // When contract ID is GSTK, fall through to entity_type for disambiguation
+    const growwTypeMap = { 'stocks': 'Stock', 'etf': 'ETF', 'index': 'Index' };
+    return matches.map(m => {
+        const gid = (m.groww_contract_id || '');
+        let type;
+        if (gid.startsWith('GIDX')) type = 'Index';
+        else if (gid.startsWith('GETF')) type = 'ETF';
+        else type = growwTypeMap[m.entity_type] || (gid.startsWith('GSTK') ? 'Stock' : entityType);
+        return {
+            symbol: m.symbol || m.company_short_name || '',
+            name: m.title || m.company_short_name || '',
+            exchange: m.exchange || 'NSE',
+            type,
+        };
+    }).filter(m => m.symbol);
 }
 
 app.get('/api/search', async (req, res) => {
@@ -1643,14 +1659,12 @@ app.get('/api/search', async (req, res) => {
             const etfs = etfR.status === 'fulfilled' ? normalizeCurateMatches(parseResult(etfR.value), 'ETF') : [];
             const indices = idxR.status === 'fulfilled' ? normalizeCurateMatches(parseResult(idxR.value), 'Index') : [];
 
-            // Prioritize Index/ETF over Stock in dedup
-            const typePriority = { 'Index': 3, 'ETF': 2, 'Stock': 1 };
-            const seen = new Map(); // symbol → best result
-            for (const m of [...indices, ...etfs, ...stocks]) {
-                const existing = seen.get(m.symbol);
-                if (!existing || (typePriority[m.type] || 0) > (typePriority[existing.type] || 0)) {
-                    seen.set(m.symbol, m);
-                }
+            // Dedup by symbol — first occurrence wins.
+            // normalizeCurateMatches now uses groww_contract_id for reliable typing,
+            // so we simply keep the first (stocks array comes first = stock-sourced result).
+            const seen = new Map();
+            for (const m of [...stocks, ...etfs, ...indices]) {
+                if (!seen.has(m.symbol)) seen.set(m.symbol, m);
             }
             results = [...seen.values()];
         }
@@ -1921,7 +1935,8 @@ function parseCandlesFromRaw(raw) {
         (Array.isArray(resolved) ? resolved : null);
 
     if (!Array.isArray(arr) || arr.length === 0) {
-        console.log('[parseCandlesFromRaw] could not find array. top-level keys:', raw ? Object.keys(raw).slice(0, 5) : 'null');
+        console.log('[parseCandlesFromRaw] could not find array. top-level keys:', raw ? Object.keys(raw).slice(0, 5) : 'null',
+            'sample[0]:', resolved && typeof resolved === 'object' ? JSON.stringify(Object.values(resolved)[0])?.slice(0, 120) : 'n/a');
         return [];
     }
     console.log(`[parseCandlesFromRaw] found ${arr.length} candles ✅`);
@@ -1933,6 +1948,73 @@ function parseCandlesFromRaw(raw) {
     }).filter(c => c.close > 0).sort((a, b) => a.ts - b.ts);
 }
 
+// ── Shared helper: build technicals response payload from candle array ───────
+function buildTechnicalsFromCandles(candles, symbol, source) {
+    const lastClose = candles[candles.length - 1].close;
+    const closes = candles.map(c => c.close);
+
+    // RSI (14)
+    const rsiArr = computeRsi(closes, 14);
+    const rsi = rsiArr[rsiArr.length - 1];
+
+    // EMA (20 and 12/26 for MACD)
+    const ema20Arr = computeEma(closes, 20);
+    const ema12Arr = computeEma(closes, 12);
+    const ema26Arr = computeEma(closes, 26);
+
+    // MACD line = EMA12 - EMA26
+    const macdLine = ema12Arr.map((v, i) => (v != null && ema26Arr[i] != null) ? v - ema26Arr[i] : null);
+    const macdReal = macdLine.filter(v => v != null);
+    const signalArr = computeEma(macdReal, 9);
+
+    const macd = macdReal[macdReal.length - 1];
+    const signal = signalArr[signalArr.length - 1];
+    const histogram = macd != null && signal != null ? macd - signal : null;
+
+    // ADX (14)
+    const { adx: adxArr } = computeAdx(candles, 14);
+    const adx = adxArr[adxArr.length - 1];
+
+    // SuperTrend (10, 3)
+    const stDir = computeSupertrend(candles, 10, 3);
+    const st = stDir[stDir.length - 1]; // 1 = bullish, -1 = bearish
+
+    // SMA 20 (from actual candles — correct ₹ values)
+    const sma20 = closes.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, closes.length);
+
+    // EMA 20 last value
+    const ema20 = ema20Arr[ema20Arr.length - 1];
+
+    // Bollinger Bands (20, ±2σ)
+    const bbCloses = closes.slice(-20);
+    const bbMean = bbCloses.reduce((a, b) => a + b, 0) / bbCloses.length;
+    const bbStd = Math.sqrt(bbCloses.reduce((s, v) => s + (v - bbMean) ** 2, 0) / bbCloses.length);
+    const bbUpper = bbMean + 2 * bbStd;
+    const bbLower = bbMean - 2 * bbStd;
+
+    return {
+        success: true,
+        live: true,
+        symbol,
+        lastClose,
+        source,
+        candleData: candles.map(c => ({ ts: c.ts, open: +c.open.toFixed(2), high: +c.high.toFixed(2), low: +c.low.toFixed(2), close: +c.close.toFixed(2), volume: c.volume })),
+        indicators: {
+            rsi_14: rsi != null ? +rsi.toFixed(2) : null,
+            sma_20: sma20 != null ? +sma20.toFixed(2) : null,
+            ema_20: ema20 != null ? +ema20.toFixed(2) : null,
+            macd: macd != null ? +macd.toFixed(4) : null,
+            macd_signal: signal != null ? +signal.toFixed(4) : null,
+            macd_histogram: histogram != null ? +histogram.toFixed(4) : null,
+            adx_14: adx != null ? +adx.toFixed(2) : null,
+            supertrend_direction: st,
+            supertrend_label: st === 1 ? 'BULLISH' : st === -1 ? 'BEARISH' : null,
+            bb_upper: +bbUpper.toFixed(2),
+            bb_lower: +bbLower.toFixed(2),
+        },
+    };
+}
+
 app.get('/api/etf-technicals', async (req, res) => {
     try {
         const symbol = (req.query.symbol || '').toUpperCase();
@@ -1940,130 +2022,108 @@ app.get('/api/etf-technicals', async (req, res) => {
         const days = parseInt(req.query.days || '90');
 
         // Cache check (5 min for technicals)
-        const techCk = `yahoo_tech_${symbol}_${exchange}_${days}`;
+        const techCk = `tech_${symbol}_${exchange}_${days}`;
         const cachedTech = cacheGet(techCk);
         if (cachedTech) {
             console.log(`[etf-technicals] Cache hit for ${symbol}`);
             return res.json(cachedTech);
         }
 
-        const yahooSym = YAHOO_INDEX_MAP[symbol] || `${symbol}${exchange === 'BSE' ? '.BO' : '.NS'}`;
-        const range = days <= 30 ? '1mo' : days <= 90 ? '3mo' : '6mo';
-        const url = `https://query1.finance.yahoo.com/v8/finance/chart/${yahooSym}?interval=1d&range=${range}`;
+        let candles = null;
+        let source = null;
 
-        console.log(`[etf-technicals] Fetching Yahoo Finance: ${url}`);
+        // ── Try 1: Groww MCP (primary) ──────────────────────────────────────
+        try {
+            const now = new Date();
+            const start = new Date(now.getTime() - days * 86400000);
+            const fmt = d => d.toISOString().slice(0, 10) + ' 00:00:00';
 
-        // Yahoo Finance fetch — with circuit breaker + rate limiter
-        if (!yahooLimiter.canProceed()) throw new Error('Yahoo rate limit exceeded');
-        const fetchRes = await yahooBreaker.execute(
-            async () => {
-                const r = await fetch(url, {
-                    headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' },
-                    signal: AbortSignal.timeout(15000),
-                });
-                if (!r.ok) throw new Error(`Yahoo Finance HTTP ${r.status} for ${yahooSym}`);
-                return r;
-            },
-            () => { throw new Error(`Yahoo circuit open for ${yahooSym}`); }
-        );
-        const yData = await fetchRes.json();
+            const result = await callTool('fetch_historical_candle_data', {
+                trading_symbol: symbol,
+                start_time: fmt(start),
+                end_time: fmt(now),
+                interval_in_minutes: '1440',
+                exchange,
+                segment: 'CASH',
+            });
+            const parsed = parseResult(result);
+            const rawCandles = parsed?.data || parsed?.result?.data || (Array.isArray(parsed) ? parsed : []);
+            candles = rawCandles.map(c => ({
+                ts: c.timestamp || c.ts || (c.date ? new Date(c.date).getTime() : 0),
+                open: +(c.open ?? 0),
+                high: +(c.high ?? 0),
+                low: +(c.low ?? 0),
+                close: +(c.close ?? 0),
+                volume: +(c.volume ?? 0),
+            })).filter(c => c.close > 0 && c.ts > 0);
 
-        // Parse Yahoo Finance response: result[0].timestamp[], result[0].indicators.quote[0].{open,high,low,close,volume}[]
-        const result = yData?.chart?.result?.[0];
-        if (!result) throw new Error(`Yahoo Finance returned no result for ${yahooSym}`);
-
-        const timestamps = result.timestamp || [];
-        const q = result.indicators?.quote?.[0] || {};
-        const candles = timestamps.map((ts, i) => ({
-            ts: ts * 1000,
-            open: +(q.open?.[i] ?? 0),
-            high: +(q.high?.[i] ?? 0),
-            low: +(q.low?.[i] ?? 0),
-            close: +(q.close?.[i] ?? 0),
-            volume: +(q.volume?.[i] ?? 0),
-        })).filter(c => c.close > 0);
-
-        console.log(`[etf-technicals] Yahoo: ${candles.length} candles for ${yahooSym}`);
-
-        if (candles.length < 15) {
-            return res.json({ success: false, error: `Not enough candles (${candles.length}) for ${symbol}` });
+            if (candles.length >= 15) {
+                source = 'groww';
+                console.log(`[etf-technicals] Groww MCP: ${candles.length} candles for ${symbol}`);
+            } else {
+                console.log(`[etf-technicals] Groww MCP returned too few candles (${candles.length}) for ${symbol}, trying Yahoo…`);
+                candles = null;
+            }
+        } catch (growwErr) {
+            console.log(`[etf-technicals] Groww MCP failed for ${symbol}: ${growwErr.message}, trying Yahoo…`);
         }
 
-        // Sanity check — closes should be near ETF price range, not wildly off
-        const lastClose = candles[candles.length - 1].close;
+        // ── Try 2: Yahoo Finance (fallback) ─────────────────────────────────
+        if (!candles) {
+            const yahooSym = YAHOO_INDEX_MAP[symbol] || `${symbol}${exchange === 'BSE' ? '.BO' : '.NS'}`;
+            const range = days <= 30 ? '1mo' : days <= 90 ? '3mo' : '6mo';
+            const url = `https://query1.finance.yahoo.com/v8/finance/chart/${yahooSym}?interval=1d&range=${range}`;
 
-        const closes = candles.map(c => c.close);
+            console.log(`[etf-technicals] Fetching Yahoo Finance: ${url}`);
 
-        // RSI (14)
-        const rsiArr = computeRsi(closes, 14);
-        const rsi = rsiArr[rsiArr.length - 1];
+            if (!yahooLimiter.canProceed()) throw new Error('Yahoo rate limit exceeded');
+            const fetchRes = await yahooBreaker.execute(
+                async () => {
+                    const r = await fetch(url, {
+                        headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' },
+                        signal: AbortSignal.timeout(15000),
+                    });
+                    if (!r.ok) throw new Error(`Yahoo Finance HTTP ${r.status} for ${yahooSym}`);
+                    return r;
+                },
+                () => { throw new Error(`Yahoo circuit open for ${yahooSym}`); }
+            );
+            const yData = await fetchRes.json();
 
-        // EMA (20 and 12/26 for MACD)
-        const ema20Arr = computeEma(closes, 20);
-        const ema12Arr = computeEma(closes, 12);
-        const ema26Arr = computeEma(closes, 26);
+            const result = yData?.chart?.result?.[0];
+            if (!result) throw new Error(`Yahoo Finance returned no result for ${yahooSym}`);
 
-        // MACD line = EMA12 - EMA26
-        const macdLine = ema12Arr.map((v, i) => (v != null && ema26Arr[i] != null) ? v - ema26Arr[i] : null);
-        const macdReal = macdLine.filter(v => v != null);
-        const signalArr = computeEma(macdReal, 9);
+            const timestamps = result.timestamp || [];
+            const q = result.indicators?.quote?.[0] || {};
+            candles = timestamps.map((ts, i) => ({
+                ts: ts * 1000,
+                open: +(q.open?.[i] ?? 0),
+                high: +(q.high?.[i] ?? 0),
+                low: +(q.low?.[i] ?? 0),
+                close: +(q.close?.[i] ?? 0),
+                volume: +(q.volume?.[i] ?? 0),
+            })).filter(c => c.close > 0);
 
-        const macd = macdReal[macdReal.length - 1];
-        const signal = signalArr[signalArr.length - 1];
-        const histogram = macd != null && signal != null ? macd - signal : null;
+            console.log(`[etf-technicals] Yahoo: ${candles.length} candles for ${yahooSym}`);
+            source = 'yahoo';
+        }
 
-        // ADX (14)
-        const { adx: adxArr } = computeAdx(candles, 14);
-        const adx = adxArr[adxArr.length - 1];
+        if (!candles || candles.length < 15) {
+            return res.json({ success: false, error: `Not enough candles (${candles?.length || 0}) for ${symbol}` });
+        }
 
-        // SuperTrend (10, 3)
-        const stDir = computeSupertrend(candles, 10, 3);
-        const st = stDir[stDir.length - 1]; // 1 = bullish, -1 = bearish
-
-        // SMA 20 (from actual ETF candles — correct ₹ values)
-        const sma20 = closes.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, closes.length);
-
-        // EMA 20 last value
-        const ema20 = ema20Arr[ema20Arr.length - 1];
-
-        // Bollinger Bands (20, ±2σ)
-        const bbCloses = closes.slice(-20);
-        const bbMean = bbCloses.reduce((a, b) => a + b, 0) / bbCloses.length;
-        const bbStd = Math.sqrt(bbCloses.reduce((s, v) => s + (v - bbMean) ** 2, 0) / bbCloses.length);
-        const bbUpper = bbMean + 2 * bbStd;
-        const bbLower = bbMean - 2 * bbStd;
-
-        const respPayload = {
-            success: true,
-            live: true,
-            symbol,
-            lastClose,
-            candleData: candles.map(c => ({ ts: c.ts, open: +c.open.toFixed(2), high: +c.high.toFixed(2), low: +c.low.toFixed(2), close: +c.close.toFixed(2), volume: c.volume })),
-            indicators: {
-                rsi_14: rsi != null ? +rsi.toFixed(2) : null,
-                sma_20: sma20 != null ? +sma20.toFixed(2) : null,
-                ema_20: ema20 != null ? +ema20.toFixed(2) : null,
-                macd: macd != null ? +macd.toFixed(4) : null,
-                macd_signal: signal != null ? +signal.toFixed(4) : null,
-                macd_histogram: histogram != null ? +histogram.toFixed(4) : null,
-                adx_14: adx != null ? +adx.toFixed(2) : null,
-                supertrend_direction: st,
-                supertrend_label: st === 1 ? 'BULLISH' : st === -1 ? 'BEARISH' : null,
-                bb_upper: +bbUpper.toFixed(2),
-                bb_lower: +bbLower.toFixed(2),
-            },
-        };
+        const respPayload = buildTechnicalsFromCandles(candles, symbol, source);
         cacheSet(techCk, respPayload, getSmartTTL(300000)); // 5-min base, smart-extended after hours
         res.json(respPayload);
     } catch (e) {
-        const stale = cacheGetStale(`yahoo_tech_${(req.query.symbol || '').toUpperCase()}_${(req.query.exchange || 'NSE').toUpperCase()}_${parseInt(req.query.days || '90')}`);
+        const stale = cacheGetStale(`tech_${(req.query.symbol || '').toUpperCase()}_${(req.query.exchange || 'NSE').toUpperCase()}_${parseInt(req.query.days || '90')}`);
         if (stale) return res.json({ ...stale, stale: true });
         res.status(500).json({ success: false, error: e.message });
     }
 });
 
 
-// ── CHART CANDLES (Yahoo Finance + Groww MCP fallback) ──────────────────────
+// ── CHART CANDLES (Groww MCP primary + Yahoo Finance fallback) ───────────────
 // Yahoo index symbol mapping for Indian indices
 const YAHOO_INDEX_MAP = {
     'NIFTY': '^NSEI', 'NIFTY 50': '^NSEI', 'NIFTY50': '^NSEI',
@@ -2078,52 +2138,54 @@ app.get('/api/chart-candles', async (req, res) => {
     const exchange = (req.query.exchange || 'NSE').toUpperCase();
     const range = req.query.range || '3mo';
     trackSymbolAccess(symbol);
-    const preferGroww = req.query.preferGroww === '1';
 
-    // Pick best interval for each range
-    const intervalMap = { '1d': '5m', '5d': '15m', '3mo': '1d', '6mo': '1d', '1y': '1d', '5y': '1wk', 'max': '1mo' };
-    const interval = intervalMap[range] || '1d';
-
-    // ── Groww-first path for admin users ─────────────────────────────────────
-    if (preferGroww) {
-        try {
-            const rangeDaysMap = { '1d': 1, '5d': 5, '3mo': 90, '6mo': 180, '1y': 365, '5y': 1825, 'max': 3650 };
-            const days = rangeDaysMap[range] || 90;
-            const mcpIntervalMap = { '5m': '5', '15m': '10', '1d': '1440', '1wk': '10080', '1mo': '10080' };
-            const mcpInterval = mcpIntervalMap[interval] || '1440';
-
-            const now = new Date();
-            const start = new Date(now.getTime() - days * 86400000);
-            const fmt = d => d.toISOString().slice(0, 10) + ' 00:00:00';
-
-            const result = await callTool('fetch_historical_candle_data', {
-                trading_symbol: symbol,
-                start_time: fmt(start),
-                end_time: fmt(now),
-                interval_in_minutes: mcpInterval,
-                exchange,
-                segment: 'CASH',
-            });
-            const parsed = parseResult(result);
-            const rawCandles = parsed?.data || parsed?.result?.data || (Array.isArray(parsed) ? parsed : []);
-            const candles = rawCandles.map(c => ({
-                ts: c.timestamp || c.ts || (c.date ? new Date(c.date).getTime() : 0),
-                open: +(c.open ?? 0),
-                high: +(c.high ?? 0),
-                low: +(c.low ?? 0),
-                close: +(c.close ?? 0),
-            })).filter(c => c.close > 0 && c.ts > 0);
-
-            if (candles.length > 3) {
-                return res.json({ success: true, candles, interval: mcpInterval, range, source: 'groww' });
-            }
-            throw new Error('Groww MCP returned too few candles');
-        } catch (growwErr) {
-            console.log(`⚠️ chart-candles Groww MCP (preferred) failed for ${symbol}: ${growwErr.message}, falling back to Yahoo…`);
-        }
+    // ── Cache check ─────────────────────────────────────────────────────────
+    const candleCk = `chart_candles_${symbol}_${exchange}_${range}`;
+    const cachedCandles = cacheGet(candleCk);
+    if (cachedCandles) {
+        console.log(`[chart-candles] Cache hit for ${symbol} ${range}`);
+        return res.json(cachedCandles);
     }
 
-    // ── Try 1: Yahoo Finance ────────────────────────────────────────────────
+    // Pick best interval for each range
+    const intervalMap = { '1d': '5m', '5d': '15m', '1mo': '1d', '3mo': '1d', '6mo': '1d', '1y': '1d', '2y': '1wk', '5y': '1wk', 'max': '1mo' };
+    const interval = intervalMap[range] || '1d';
+
+    // Intraday ranges get shorter cache, daily+ get longer
+    const baseTTL = ['1d', '5d'].includes(range) ? 120000 : 300000; // 2min intraday, 5min daily+
+
+    // ── Try 1: Groww MCP (primary for all users) ────────────────────────────
+    try {
+        const rangeDaysMap = { '1d': 1, '5d': 5, '1mo': 30, '3mo': 90, '6mo': 180, '1y': 365, '2y': 730, '5y': 1825, 'max': 3650 };
+        const days = rangeDaysMap[range] || 90;
+        const mcpIntervalMap = { '5m': '5', '15m': '10', '1d': '1440', '1wk': '10080', '1mo': '10080' };
+        const mcpInterval = mcpIntervalMap[interval] || '1440';
+
+        const now = new Date();
+        const start = new Date(now.getTime() - days * 86400000);
+        const fmt = d => d.toISOString().slice(0, 10) + ' 00:00:00';
+
+        const result = await callTool('fetch_historical_candle_data', {
+            trading_symbol: symbol,
+            start_time: fmt(start),
+            end_time: fmt(now),
+            interval_in_minutes: mcpInterval,
+            exchange,
+            segment: 'CASH',
+        });
+        const candles = parseCandlesFromRaw(parseResult(result));
+
+        if (candles.length > 3) {
+            const payload = { success: true, candles, interval: mcpInterval, range, source: 'groww' };
+            cacheSet(candleCk, payload, getSmartTTL(baseTTL));
+            return res.json(payload);
+        }
+        throw new Error('Groww MCP returned too few candles');
+    } catch (growwErr) {
+        console.log(`⚠️ chart-candles Groww MCP failed for ${symbol}: ${growwErr.message}, falling back to Yahoo…`);
+    }
+
+    // ── Try 2: Yahoo Finance (fallback) ─────────────────────────────────────
     try {
         const yahooSym = YAHOO_INDEX_MAP[symbol] || `${symbol}${exchange === 'BSE' ? '.BO' : '.NS'}`;
         const url = `https://query1.finance.yahoo.com/v8/finance/chart/${yahooSym}?interval=${interval}&range=${range}`;
@@ -2156,61 +2218,30 @@ app.get('/api/chart-candles', async (req, res) => {
         })).filter(c => c.close > 0);
 
         if (candles.length > 3) {
-            return res.json({ success: true, candles, interval, range, source: 'yahoo' });
+            const payload = { success: true, candles, interval, range, source: 'yahoo' };
+            cacheSet(candleCk, payload, getSmartTTL(baseTTL));
+            return res.json(payload);
         }
         throw new Error('Yahoo returned too few candles');
     } catch (yahooErr) {
-        console.log(`⚠️ chart-candles Yahoo failed for ${symbol}: ${yahooErr.message}, trying Groww MCP…`);
-    }
-
-    // ── Try 2: Groww MCP fetch_historical_candle_data ────────────────────────
-    try {
-        const rangeDaysMap = { '1d': 1, '5d': 5, '3mo': 90, '6mo': 180, '1y': 365, '5y': 1825, 'max': 3650 };
-        const days = rangeDaysMap[range] || 90;
-        const mcpIntervalMap = { '5m': '5', '15m': '10', '1d': '1440', '1wk': '10080', '1mo': '10080' };
-        const mcpInterval = mcpIntervalMap[interval] || '1440';
-
-        const now = new Date();
-        const start = new Date(now.getTime() - days * 86400000);
-        const fmt = d => d.toISOString().slice(0, 10) + ' 00:00:00';
-
-        const result = await callTool('fetch_historical_candle_data', {
-            trading_symbol: symbol,
-            start_time: fmt(start),
-            end_time: fmt(now),
-            interval_in_minutes: mcpInterval,
-            exchange,
-            segment: 'CASH',
-        });
-        const parsed = parseResult(result);
-        // Groww returns { data: [...] } or raw array
-        const rawCandles = parsed?.data || parsed?.result?.data || (Array.isArray(parsed) ? parsed : []);
-        const candles = rawCandles.map(c => ({
-            ts: c.timestamp || c.ts || (c.date ? new Date(c.date).getTime() : 0),
-            open: +(c.open ?? 0),
-            high: +(c.high ?? 0),
-            low: +(c.low ?? 0),
-            close: +(c.close ?? 0),
-        })).filter(c => c.close > 0 && c.ts > 0);
-
-        if (candles.length > 3) {
-            return res.json({ success: true, candles, interval: mcpInterval, range, source: 'groww' });
-        }
-        throw new Error('Groww MCP returned too few candles');
-    } catch (growwErr) {
-        console.log(`⚠️ chart-candles Groww MCP also failed for ${symbol}: ${growwErr.message}`);
-        res.status(500).json({ success: false, error: `Chart data unavailable for ${symbol} (Yahoo + Groww both failed)` });
+        console.log(`⚠️ chart-candles Yahoo also failed for ${symbol}: ${yahooErr.message}`);
+        const stale = cacheGetStale(candleCk);
+        if (stale) return res.json({ ...stale, _stale: true });
+        res.status(500).json({ success: false, error: `Chart data unavailable for ${symbol} (Groww + Yahoo both failed)` });
     }
 });
 
 // ── TECHNICALS ─────────────────────────────────────────────────────────────
 
 app.get('/api/technicals', async (req, res) => {
-    // get_historical_technical_indicators
+    // get_historical_technical_indicators — cached 2min base, smart-extended
+    const symbol = (req.query.symbol || 'RELIANCE').toUpperCase();
+    const days = parseInt(req.query.days || '60');
+    const exchange = (req.query.exchange || 'NSE').toUpperCase();
+    const ck = `tech_ind_${symbol}_${exchange}_${days}`;
+    const cached = cacheGet(ck);
+    if (cached) return res.json({ success: true, data: cached });
     try {
-        const symbol = (req.query.symbol || 'RELIANCE').toUpperCase();
-        const days = parseInt(req.query.days || '60');
-        const exchange = (req.query.exchange || 'NSE').toUpperCase();
         const now = new Date(); const start = new Date(now - days * 86400000);
         const fmt = d => d.toISOString().slice(0, 10) + ' 00:00:00';
         const result = await callTool('get_historical_technical_indicators', {
@@ -2218,23 +2249,38 @@ app.get('/api/technicals', async (req, res) => {
             interval_in_minutes: '1440', exchange,
             indicators: ['sma', 'ema', 'rsi', 'macd', 'bollinger', 'supertrend', 'adx', 'vwap'],
         });
-        res.json({ success: true, data: normalizeTechnicals(parseResult(result)) });
-    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+        const data = normalizeTechnicals(parseResult(result));
+        cacheSet(ck, data, getSmartTTL(120000));
+        res.json({ success: true, data });
+    } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return res.json({ success: true, data: stale, _stale: true });
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 app.get('/api/patterns', async (req, res) => {
-    // get_historical_candlestick_patterns
+    // get_historical_candlestick_patterns — cached 5min base, smart-extended
+    const symbol = (req.query.symbol || 'RELIANCE').toUpperCase();
+    const days = parseInt(req.query.days || '30');
+    const ck = `patterns_${symbol}_${days}`;
+    const cached = cacheGet(ck);
+    if (cached) return res.json({ success: true, data: cached });
     try {
-        const symbol = (req.query.symbol || 'RELIANCE').toUpperCase();
-        const days = parseInt(req.query.days || '30');
         const now = new Date(); const start = new Date(now - days * 86400000);
         const fmt = d => d.toISOString().slice(0, 10) + ' 00:00:00';
         const result = await callTool('get_historical_candlestick_patterns', {
             trading_symbol: symbol, start_time: fmt(start), end_time: fmt(now),
             interval_in_minutes: '1440',
         });
-        res.json({ success: true, data: normalizePatterns(parseResult(result)) });
-    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+        const data = normalizePatterns(parseResult(result));
+        cacheSet(ck, data, getSmartTTL(300000));
+        res.json({ success: true, data });
+    } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return res.json({ success: true, data: stale, _stale: true });
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 // ── SCREENERS ──────────────────────────────────────────────────────────────
@@ -2267,6 +2313,8 @@ app.get('/api/screener/fundamental', async (req, res) => {
         { keys: ['it', 'tech', 'technology', 'software'], filters: ['POPULAR_STOCKS_MOST_BOUGHT_BY_TURNOVER', 'TOP_GAINERS'] },
         { keys: ['pharma', 'healthcare', 'medicine'], filters: ['ANALYST_RATING', 'TOP_GAINERS'] },
         { keys: ['deep value', 'ev', 'ebitda'], filters: ['POPULAR_STOCKS_MOST_BOUGHT_DELIVERY', 'TOP_GAINERS_LARGE'] },
+        { keys: ['psu', 'public sector', 'government'], filters: ['HIGH_DIVIDEND', 'POPULAR_STOCKS_BLUECHIP', 'TOP_GAINERS'] },
+        { keys: ['railway', 'defense', 'order book'], filters: ['HIGH_MOMENTUM', 'HIGH_GROWTH'] },
     ];
 
     // Find best matching filter set
@@ -2276,9 +2324,10 @@ app.get('/api/screener/fundamental', async (req, res) => {
     }
 
     try {
+        const isPsuQuery = query.includes('psu') || query.includes('public sector') || query.includes('government');
         const result = await callTool('fetch_market_movers_and_trending_stocks_funds', {
             discovery_filter_types: discoveryFilters,
-            size: parseInt(limit),
+            size: isPsuQuery ? 250 : parseInt(limit) * 2, // Fetch massive batch for PSUs so enough survive the strict filter downstream
             page: 0,
         });
         const raw = parseResult(result);
@@ -2304,6 +2353,21 @@ app.get('/api/screener/fundamental', async (req, res) => {
         const seen = new Set();
         stocks = stocks.filter(s => { if (seen.has(s.symbol)) return false; seen.add(s.symbol); return true; });
 
+        // Apply strict filtering for PSU
+        if (query.includes('psu') || query.includes('public sector') || query.includes('government')) {
+            const PSU_SYMBOLS = new Set([
+                'SBIN', 'PNB', 'BOB', 'CANBK', 'UNIONBANK', 'INDIANB', 'BANKINDIA', 'IOB', 'CENTRALBK', 'MAHABANK', 'UCOBANK', 'PSB',
+                'ONGC', 'OIL', 'COALINDIA', 'NTPC', 'POWERGRID', 'GAIL', 'IOC', 'BPCL', 'HPCL',
+                'BHEL', 'BEL', 'HAL', 'MAZDOCK', 'COCHINSHIP', 'GRSE', 'BDL',
+                'IRFC', 'RVNL', 'IRCTC', 'RAILTEL', 'RITES', 'SJVN', 'NHPC', 'NLCINDIA', 'HUDCO', 'IREDA', 'PFC', 'RECLTD',
+                'SAIL', 'NMDC', 'MOIL', 'LICI', 'GICRE', 'NIACL', 'IRCON', 'ENGINERSIN', 'NBCC', 'MMTC', 'ITI'
+            ]);
+            stocks = stocks.filter(s => PSU_SYMBOLS.has(s.symbol) || PSU_SYMBOLS.has(s.symbol.replace('.NS', '').replace('.BO', '')));
+        }
+        
+        // Slice to limit
+        stocks = stocks.slice(0, parseInt(limit));
+
         res.json({ success: true, data: stocks, filters_used: discoveryFilters });
     } catch (e) {
         res.status(500).json({ success: false, error: e.message });
@@ -2313,50 +2377,65 @@ app.get('/api/screener/fundamental', async (req, res) => {
 // ── FUNDAMENTALS ───────────────────────────────────────────────────────────
 
 app.get('/api/fundamentals', async (req, res) => {
-    // fetch_stocks_fundamental_data — resolve ticker → company name via curate_symbols first
+    // fetch_stocks_fundamental_data — cached 10min base, smart-extended
+    const symbol = req.query.symbol || 'reliance';
+    const view = req.query.view || 'stats_only';
+    const ck = `fundamentals_${symbol.toUpperCase()}_${view}`;
+    const cached = cacheGet(ck);
+    if (cached) return res.json({ success: true, data: cached });
     try {
-        let symbol = req.query.symbol || 'reliance';
-        const view = req.query.view || 'stats_only';
-
+        let resolved = symbol;
         // Step 1: Resolve NSE ticker → proper company name to avoid fuzzy mismatches (e.g. BEL → Belrise)
         try {
             const curateRes = await callTool('curate_symbols', { query: symbol, entity_type: 'stocks' });
             const curated = parseResult(curateRes);
-            // curate_symbols returns array of { symbol, title, company_short_name, exchange }
             const matches = Array.isArray(curated?.result) ? curated.result
                 : Array.isArray(curated) ? curated : [];
             const exact = matches.find(m => (m.symbol || '').toUpperCase() === symbol.toUpperCase());
             if (exact) {
-                // prefer company_short_name or title — these are the canonical names Groww recognises
-                symbol = exact.company_short_name || exact.title || symbol;
+                resolved = exact.company_short_name || exact.title || symbol;
             }
         } catch { /* fallback to raw ticker */ }
 
         const result = await callTool('fetch_stocks_fundamental_data', {
-            company_names: [symbol.toLowerCase()], view,
+            company_names: [resolved.toLowerCase()], view,
             stats: ['marketCap', 'peRatio', 'pbRatio', 'roe', 'epsTtm', 'dividendYieldInPercent',
                 'industryPe', 'bookValue', 'debtToEquity', 'faceValue', 'returnOnAssets',
                 'operatingProfitMargin', 'netProfitMargin', 'currentRatio', 'evToEbitda',
                 'priceToSales', 'pegRatio', 'roic'],
         });
         const raw = parseResult(result);
-        const data = normalizeFundamentals(raw, req.query.symbol || symbol);
+        const data = normalizeFundamentals(raw, symbol);
         if (!data) throw new Error('No data');
+        cacheSet(ck, data, getSmartTTL(600000));
         res.json({ success: true, data });
-    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+    } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return res.json({ success: true, data: stale, _stale: true });
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 // ── MARKET MOVERS ──────────────────────────────────────────────────────────
 
 app.get('/api/movers', async (req, res) => {
-    // fetch_market_movers_and_trending_stocks_funds
+    // fetch_market_movers_and_trending_stocks_funds — cached 1min base, smart-extended
+    const filters = (req.query.filters || 'TOP_GAINERS,TOP_LOSERS,VOLUME_SHOCKERS').split(',');
+    const ck = `movers_${filters.join('_')}`;
+    const cached = cacheGet(ck);
+    if (cached) return res.json({ success: true, data: cached });
     try {
-        const filters = (req.query.filters || 'TOP_GAINERS,TOP_LOSERS,VOLUME_SHOCKERS').split(',');
         const result = await callTool('fetch_market_movers_and_trending_stocks_funds', {
             discovery_filter_types: filters, size: 6,
         });
-        res.json({ success: true, data: normalizeMovers(parseResult(result)) });
-    } catch (e) { res.status(500).json({ success: false, error: e.message }); }
+        const data = normalizeMovers(parseResult(result));
+        cacheSet(ck, data, getSmartTTL(60000));
+        res.json({ success: true, data });
+    } catch (e) {
+        const stale = cacheGetStale(ck);
+        if (stale) return res.json({ success: true, data: stale, _stale: true });
+        res.status(500).json({ success: false, error: e.message });
+    }
 });
 
 // ── FNO ────────────────────────────────────────────────────────────────────
@@ -2423,7 +2502,7 @@ app.get('/api/ipo/details', async (req, res) => {
 app.get('/api/portfolio', async (req, res) => {
     // get_equity_portfolio_holdings
     await proxy(res, 'get_equity_portfolio_holdings', {
-        extra_cols: ['quantity', 'average_price', 'invested_value', 'title', 'isin'],
+        extra_cols: ['quantity', 'average_price', 'invested_value', 'title'],
     });
 });
 
@@ -2466,12 +2545,7 @@ app.get('/api/calendar', async (req, res) => {
 
 // ── SCREENER ────────────────────────────────────────────────────────────────
 
-app.get('/api/screener/fundamental', async (req, res) => {
-    const { q = 'high ROE low PE', limit = 15, offset = 0 } = req.query;
-    await proxy(res, 'fetch_fundamentals_screener', {
-        query: q, max_results: parseInt(limit), offset: parseInt(offset), page_size: parseInt(limit),
-    });
-});
+// Removed duplicate /api/screener/fundamental definition
 
 app.get('/api/screener/technical', async (req, res) => {
     try {

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#0a0a10"/>
+  <g transform="translate(96, 80)">
+    <!-- Bar chart bars -->
+    <rect x="0" y="200" width="64" height="152" rx="8" fill="#f59e0b" opacity="0.6"/>
+    <rect x="88" y="120" width="64" height="232" rx="8" fill="#f59e0b" opacity="0.8"/>
+    <rect x="176" y="40" width="64" height="312" rx="8" fill="#f59e0b"/>
+    <rect x="264" y="160" width="64" height="192" rx="8" fill="#14b8a6" opacity="0.7"/>
+    <!-- Lens circle -->
+    <circle cx="220" cy="180" r="100" fill="none" stroke="#f59e0b" stroke-width="12" opacity="0.3"/>
+  </g>
+</svg>

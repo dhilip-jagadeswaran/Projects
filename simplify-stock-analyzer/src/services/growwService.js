@@ -67,7 +67,8 @@ function orderLtpResults(symbols, primary = [], secondary = []) {
 function pickInstrumentMatch(results, clean) {
     if (!Array.isArray(results) || results.length === 0) return null;
     const exact = (type) => results.find(item => (item.symbol || '').toUpperCase() === clean && (item.type || '').toUpperCase() === type);
-    return exact('ETF') || exact('INDEX') || exact('STOCK') || results[0] || null;
+    // Priority: exact STOCK first (most common), then ETF, then Index, then first result
+    return exact('STOCK') || exact('ETF') || exact('INDEX') || results[0] || null;
 }
 
 async function fetchNseSearch(query) {
@@ -101,15 +102,36 @@ export async function checkProxyHealth() {
 
 // Well-known indices that may not appear in NSE search (e.g. BSE indices)
 const KNOWN_INDICES = {
-    'SENSEX':       { symbol: 'SENSEX',      name: 'S&P BSE SENSEX',         type: 'Index', exchange: 'BSE' },
-    'BSE SENSEX':   { symbol: 'SENSEX',      name: 'S&P BSE SENSEX',         type: 'Index', exchange: 'BSE' },
-    'BANKEX':       { symbol: 'BANKEX',      name: 'S&P BSE BANKEX',         type: 'Index', exchange: 'BSE' },
-    'NIFTY':        { symbol: 'NIFTY',       name: 'NIFTY 50',               type: 'Index', exchange: 'NSE' },
-    'NIFTY50':      { symbol: 'NIFTY50',     name: 'NIFTY 50',               type: 'Index', exchange: 'NSE' },
-    'BANKNIFTY':    { symbol: 'BANKNIFTY',   name: 'NIFTY BANK',             type: 'Index', exchange: 'NSE' },
-    'NIFTYBANK':    { symbol: 'NIFTYBANK',   name: 'NIFTY BANK',             type: 'Index', exchange: 'NSE' },
-    'NIFTYIT':      { symbol: 'NIFTYIT',     name: 'NIFTY IT',               type: 'Index', exchange: 'NSE' },
-    'FINNIFTY':     { symbol: 'FINNIFTY',    name: 'NIFTY FIN SERVICE',      type: 'Index', exchange: 'NSE' },
+    'SENSEX':           { symbol: 'SENSEX',         name: 'S&P BSE SENSEX',         type: 'Index', exchange: 'BSE' },
+    'BSE SENSEX':       { symbol: 'SENSEX',         name: 'S&P BSE SENSEX',         type: 'Index', exchange: 'BSE' },
+    'BANKEX':           { symbol: 'BANKEX',         name: 'S&P BSE BANKEX',         type: 'Index', exchange: 'BSE' },
+    'NIFTY':            { symbol: 'NIFTY',          name: 'NIFTY 50',               type: 'Index', exchange: 'NSE' },
+    'NIFTY50':          { symbol: 'NIFTY50',        name: 'NIFTY 50',               type: 'Index', exchange: 'NSE' },
+    'NIFTY 50':         { symbol: 'NIFTY 50',       name: 'NIFTY 50',               type: 'Index', exchange: 'NSE' },
+    'NIFTY100':         { symbol: 'NIFTY100',       name: 'NIFTY 100',              type: 'Index', exchange: 'NSE' },
+    'NIFTY NEXT 50':    { symbol: 'NIFTY NEXT 50',  name: 'NIFTY NEXT 50',          type: 'Index', exchange: 'NSE' },
+    'NIFTYNEXT50':      { symbol: 'NIFTYNEXT50',    name: 'NIFTY NEXT 50',          type: 'Index', exchange: 'NSE' },
+    'NIFTY200':         { symbol: 'NIFTY200',       name: 'NIFTY 200',              type: 'Index', exchange: 'NSE' },
+    'NIFTY500':         { symbol: 'NIFTY500',       name: 'NIFTY 500',              type: 'Index', exchange: 'NSE' },
+    'NIFTYMIDCAP50':    { symbol: 'NIFTYMIDCAP50',  name: 'NIFTY MIDCAP 50',        type: 'Index', exchange: 'NSE' },
+    'NIFTYMIDCAP100':   { symbol: 'NIFTYMIDCAP100', name: 'NIFTY MIDCAP 100',       type: 'Index', exchange: 'NSE' },
+    'NIFTYMIDCAP150':   { symbol: 'NIFTYMIDCAP150', name: 'NIFTY MIDCAP 150',       type: 'Index', exchange: 'NSE' },
+    'NIFTYSMALLCAP50':  { symbol: 'NIFTYSMALLCAP50',  name: 'NIFTY SMALLCAP 50',    type: 'Index', exchange: 'NSE' },
+    'NIFTYSMALLCAP100': { symbol: 'NIFTYSMALLCAP100', name: 'NIFTY SMALLCAP 100',   type: 'Index', exchange: 'NSE' },
+    'NIFTYSMALLCAP250': { symbol: 'NIFTYSMALLCAP250', name: 'NIFTY SMALLCAP 250',   type: 'Index', exchange: 'NSE' },
+    'BANKNIFTY':        { symbol: 'BANKNIFTY',      name: 'NIFTY BANK',             type: 'Index', exchange: 'NSE' },
+    'NIFTYBANK':        { symbol: 'NIFTYBANK',      name: 'NIFTY BANK',             type: 'Index', exchange: 'NSE' },
+    'NIFTYIT':          { symbol: 'NIFTYIT',        name: 'NIFTY IT',               type: 'Index', exchange: 'NSE' },
+    'FINNIFTY':         { symbol: 'FINNIFTY',       name: 'NIFTY FIN SERVICE',      type: 'Index', exchange: 'NSE' },
+    'NIFTYPHARMA':      { symbol: 'NIFTYPHARMA',    name: 'NIFTY PHARMA',           type: 'Index', exchange: 'NSE' },
+    'NIFTYAUTO':        { symbol: 'NIFTYAUTO',      name: 'NIFTY AUTO',             type: 'Index', exchange: 'NSE' },
+    'NIFTYMETAL':       { symbol: 'NIFTYMETAL',     name: 'NIFTY METAL',            type: 'Index', exchange: 'NSE' },
+    'NIFTYFMCG':        { symbol: 'NIFTYFMCG',      name: 'NIFTY FMCG',            type: 'Index', exchange: 'NSE' },
+    'NIFTYREALTY':      { symbol: 'NIFTYREALTY',    name: 'NIFTY REALTY',            type: 'Index', exchange: 'NSE' },
+    'NIFTYENERGY':      { symbol: 'NIFTYENERGY',    name: 'NIFTY ENERGY',           type: 'Index', exchange: 'NSE' },
+    'NIFTYPSUBANK':     { symbol: 'NIFTYPSUBANK',   name: 'NIFTY PSU BANK',         type: 'Index', exchange: 'NSE' },
+    'NIFTYMEDIA':       { symbol: 'NIFTYMEDIA',     name: 'NIFTY MEDIA',            type: 'Index', exchange: 'NSE' },
+    'NIFTYPVTBANK':     { symbol: 'NIFTYPVTBANK',   name: 'NIFTY PRIVATE BANK',     type: 'Index', exchange: 'NSE' },
 };
 
 /**
@@ -128,8 +150,14 @@ export async function resolveInstrument(symbol) {
         }
         if (!result) result = pickInstrumentMatch(await fetchNseSearch(clean), clean);
         if (result) { _sSet(ck, result, 600000); return result; }
-        return cached || null;
-    } catch { return cached || null; }
+        // If no search results but cache exists, use it
+        if (cached) return cached;
+        // Final fallback: assume Stock (most common instrument type)
+        return { symbol: clean, name: clean, type: 'Stock', exchange: 'NSE' };
+    } catch {
+        if (cached) return cached;
+        return { symbol: clean, name: clean, type: 'Stock', exchange: 'NSE' };
+    }
 }
 
 // ─── LTP ─────────────────────────────────────────────────────────────────────
@@ -174,6 +202,10 @@ async function getNseLtpBatch(symbols) {
 
 export async function getLtp(symbols = ['NIFTY'], type = 'stocks') {
     const list = Array.isArray(symbols) ? symbols : [symbols];
+    const ltpCk = `ltp:${list.join(',')}:${type}`;
+    const cached = _sGet(ltpCk);
+    if (cached) return cached;
+    let result;
     if (_growwEnabled) {
         const { data: gwData, live: gwLive } = await fetchProxy(
             `/api/ltp?symbols=${list.join(',')}&type=${type}`,
@@ -182,32 +214,34 @@ export async function getLtp(symbols = ['NIFTY'], type = 'stocks') {
         const gwArr = Array.isArray(gwData) ? gwData : (gwData ? [gwData] : []);
         const missing = list.filter(symbol => !gwArr.some(item => isSameSymbol(item, symbol)));
         const nseData = missing.length > 0 ? await getNseLtpBatch(missing) : [];
-        return {
+        result = {
             data: orderLtpResults(list, gwArr, nseData),
             live: gwLive || nseData.length > 0,
         };
+    } else {
+        // NSE first (always)
+        const nseData = await getNseLtpBatch(list);
+        const missing = list.filter(s => !nseData.some(d => (d.symbol || d.trading_symbol || '').toUpperCase() === s.toUpperCase()));
+        if (missing.length === 0 && nseData.length > 0) {
+            result = { data: nseData, live: true };
+        } else if (_growwEnabled && missing.length > 0) {
+            // Groww fallback (admin only) for missing symbols
+            const { data: gwData, live } = await fetchProxy(
+                `/api/ltp?symbols=${missing.join(',')}&type=${type}`,
+                null
+            );
+            const gwArr = Array.isArray(gwData) ? gwData : (gwData ? [gwData] : []);
+            result = { data: [...nseData, ...gwArr], live: live || nseData.length > 0 };
+        } else {
+            result = { data: nseData, live: nseData.length > 0 };
+        }
     }
-
-    // NSE first (always)
-    const nseData = await getNseLtpBatch(list);
-    const missing = list.filter(s => !nseData.some(d => (d.symbol || d.trading_symbol || '').toUpperCase() === s.toUpperCase()));
-    if (missing.length === 0 && nseData.length > 0) {
-        return { data: nseData, live: true };
-    }
-    // Groww fallback (admin only) for missing symbols
-    if (_growwEnabled && missing.length > 0) {
-        const { data: gwData, live } = await fetchProxy(
-            `/api/ltp?symbols=${missing.join(',')}&type=${type}`,
-            null
-        );
-        const gwArr = Array.isArray(gwData) ? gwData : (gwData ? [gwData] : []);
-        return { data: [...nseData, ...gwArr], live: live || nseData.length > 0 };
-    }
-    return { data: nseData, live: nseData.length > 0 };
+    if (result.live) _sSet(ltpCk, result, 30000); // 30s TTL — prices change frequently
+    return result;
 }
 
-// ─── Yahoo Finance Technicals (works for stocks AND ETFs) ───────────────────
-// Fetches daily OHLC candles from Yahoo Finance (no auth) and computes RSI/MACD/ADX etc.
+// ─── Technicals (Groww MCP primary, Yahoo Finance fallback — handled by proxy) ──
+// Fetches daily OHLC candles and computes RSI/MACD/ADX etc. server-side.
 export async function getYahooTechnicals(symbol, exchange = 'NSE') {
     const ck = `yahoo:${symbol.toUpperCase()}:${exchange}`;
     const cached = _sGet(ck);
@@ -219,15 +253,15 @@ export async function getYahooTechnicals(symbol, exchange = 'NSE') {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
         if (json.success && json.indicators) {
-            const result = { live: true, indicators: json.indicators, lastClose: json.lastClose, candleData: json.candleData || [] };
+            const result = { live: true, indicators: json.indicators, lastClose: json.lastClose, candleData: json.candleData || [], source: json.source || 'groww' };
             _sSet(ck, result, 300000);
             return result;
         }
         throw new Error(json.error || 'No indicators returned');
     } catch (e) {
-        console.warn(`[GrowwService] Yahoo technicals failed for ${symbol}:`, e.message);
+        console.warn(`[GrowwService] Technicals failed for ${symbol}:`, e.message);
         if (cached) return { ...cached, live: false };
-        return { live: false, indicators: null, candleData: [] };
+        return { live: false, indicators: null, candleData: [], source: null };
     }
 }
 // Backward compat alias
@@ -263,13 +297,18 @@ export async function getFundamentals(symbol) {
 
 // ─── Technicals ───────────────────────────────────────────────────────────────
 export async function getTechnicals(symbol, days = 60, exchange = 'NSE') {
+    const ck = `tech:${symbol.toUpperCase()}:${days}:${exchange}`;
+    const cached = _sGet(ck);
+    if (cached) return cached;
     const { data, live } = await fetchProxy(
         `/api/technicals?symbol=${encodeURIComponent(symbol)}&days=${days}&exchange=${exchange}`,
         null
     );
 
     if (live && Array.isArray(data) && data.length > 0) {
-        return { live: true, indicators: data };
+        const result = { live: true, indicators: data };
+        _sSet(ck, result, 120000); // 2min TTL
+        return result;
     }
 
     const sample = sampleTechnicalData[symbol.toUpperCase()] || sampleTechnicalData['RELIANCE'];
@@ -278,13 +317,18 @@ export async function getTechnicals(symbol, days = 60, exchange = 'NSE') {
 
 // ─── Patterns ─────────────────────────────────────────────────────────────────
 export async function getPatterns(symbol, days = 30) {
+    const ck = `pat:${symbol.toUpperCase()}:${days}`;
+    const cached = _sGet(ck);
+    if (cached) return cached;
     const { data, live } = await fetchProxy(
         `/api/patterns?symbol=${encodeURIComponent(symbol)}&days=${days}`,
         null
     );
 
     if (live && Array.isArray(data)) {
-        return { live: true, patterns: data };
+        const result = { live: true, patterns: data };
+        _sSet(ck, result, 300000); // 5min TTL
+        return result;
     }
 
     const sample = samplePatternData[symbol.toUpperCase()] || samplePatternData['RELIANCE'];
@@ -380,15 +424,20 @@ export async function getNseInav(symbol) {
 
 // ─── Stock News ──────────────────────────────────────────────────────────────
 export async function getStockNews(symbol, name = '') {
+    const ck = `news:${symbol.toUpperCase()}`;
+    const cached = _sGet(ck);
+    if (cached) return cached;
     try {
         const params = new URLSearchParams({ symbol: symbol.toUpperCase() });
         if (name) params.set('name', name);
         const res = await fetch(`/api/news?${params}`, { signal: AbortSignal.timeout(10000) });
         if (!res.ok) return { data: [], source: null };
         const json = await res.json();
-        return { data: json.data || [], source: json.source || null };
+        const result = { data: json.data || [], source: json.source || null };
+        if (result.data.length > 0) _sSet(ck, result, 300000); // 5min TTL
+        return result;
     } catch {
-        return { data: [], source: null };
+        return cached || { data: [], source: null };
     }
 }
 
@@ -486,16 +535,20 @@ export async function getNseCorporateInfo(symbol) {
 
 // ─── NSE Market Status (open/close, Gift Nifty) ────────────────────────────
 export async function getNseMarketStatus() {
+    const ck = 'mktStatus';
+    const cached = _sGet(ck);
+    if (cached) return cached;
     try {
         const res = await fetch('/api/nse/market-status', {
             signal: AbortSignal.timeout(8000),
         });
-        if (!res.ok) return null;
+        if (!res.ok) return cached || null;
         const json = await res.json();
-        if (!json.success || !json.data) return null;
+        if (!json.success || !json.data) return cached || null;
+        _sSet(ck, json.data, 60000); // 1min TTL
         return json.data;
     } catch {
-        return null;
+        return cached || null;
     }
 }
 

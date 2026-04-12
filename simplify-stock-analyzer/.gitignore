@@ -14,6 +14,7 @@ dist-ssr
 
 # Editor directories and files
 .vscode/*
+.opencode/*
 !.vscode/extensions.json
 .idea
 .DS_Store
@@ -30,3 +31,6 @@ dist-ssr
 
 # Playwright MCP screenshots
 .playwright-mcp/
+
+# Cache snapshot (runtime artifact)
+server/.cache-snapshot.json

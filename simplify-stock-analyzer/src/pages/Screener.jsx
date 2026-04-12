@@ -54,6 +54,15 @@ const PRESET_GROUPS = [
             { label: 'Pharma Stars', query: 'pharma healthcare high margins ROCE low debt export oriented', icon: '💊' },
         ],
     },
+    {
+        label: 'PSU & Thematic',
+        presets: [
+            { label: 'Best PSUs', query: 'top performing PSU stocks high ROCE strong fundamentals', icon: '⭐' },
+            { label: 'PSU Growth', query: 'PSU consistent high revenue growth profit growth momentum', icon: '🚀' },
+            { label: 'PSU Value', query: 'undervalued PSU low PE high dividend yield strong balance sheet', icon: '🏛️' },
+            { label: 'Railway & Defense', query: 'railway defense PSU high momentum order book growth', icon: '🚆' },
+        ],
+    },
 ];
 
 // Flat list for search/active state tracking
