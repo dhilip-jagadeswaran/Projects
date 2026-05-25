@@ -4,9 +4,13 @@ import { Calculator, TrendingUp, IndianRupee, Calendar } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid } from 'recharts';
 import { formatINR } from '../utils/formatUtils';
 import usePageTitle from '../hooks/usePageTitle';
+import AIChat from '../components/ai/LazyAIChat';
+import useAIActions from '../hooks/useAIActions';
+import { buildSIPCalculatorContext, SUGGESTIONS } from '../services/pageAI';
 
 export default function SIPCalculator() {
   usePageTitle('SIP Calculator');
+  const handleAIAction = useAIActions();
 
   const [monthly, setMonthly] = useState(5000);
   const [years, setYears] = useState(10);
@@ -38,6 +42,8 @@ export default function SIPCalculator() {
     }
     return { invested, fv: Math.round(fv), wealthGained: Math.round(wealthGained), chartData };
   }, [monthly, years, rate]);
+
+  const aiContext = buildSIPCalculatorContext({ monthly, years, rate, result });
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8">
@@ -146,6 +152,14 @@ export default function SIPCalculator() {
           </div>
         </div>
       </div>
+
+      <AIChat
+        context={aiContext}
+        suggestions={SUGGESTIONS.sipCalculator}
+        pageName="SIP Calculator"
+        pageId="sip-calculator"
+        onAction={handleAIAction}
+      />
     </div>
   );
 }

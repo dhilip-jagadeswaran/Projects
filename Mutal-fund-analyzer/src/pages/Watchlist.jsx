@@ -2,12 +2,17 @@ import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Eye, Trash2, ArrowRight, EyeOff, GitCompare } from 'lucide-react';
 import useWatchlist from '../hooks/useWatchlist';
+import AIChat from '../components/ai/LazyAIChat';
+import useAIActions from '../hooks/useAIActions';
+import { buildWatchlistContext, SUGGESTIONS } from '../services/pageAI';
 import usePageTitle from '../hooks/usePageTitle';
 
 export default function Watchlist() {
   usePageTitle('Watchlist');
   const { watchlist, removeFromWatchlist, clearWatchlist } = useWatchlist();
   const navigate = useNavigate();
+  const handleAIAction = useAIActions();
+  const aiContext = buildWatchlistContext(watchlist);
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6">
@@ -116,6 +121,13 @@ export default function Watchlist() {
           ))}
         </div>
       )}
+      <AIChat
+        context={aiContext}
+        suggestions={SUGGESTIONS.watchlist}
+        pageName="Watchlist"
+        pageId="watchlist"
+        onAction={handleAIAction}
+      />
     </div>
   );
 }

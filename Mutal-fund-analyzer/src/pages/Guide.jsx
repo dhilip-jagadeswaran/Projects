@@ -1,6 +1,9 @@
 import { motion } from 'framer-motion';
 import { BookOpen, TrendingUp, Shield, Coins, AlertCircle } from 'lucide-react';
 import usePageTitle from '../hooks/usePageTitle';
+import AIChat from '../components/ai/LazyAIChat';
+import useAIActions from '../hooks/useAIActions';
+import { buildGuideContext, SUGGESTIONS } from '../services/pageAI';
 
 function SectionCard({ icon: Icon, title, children }) {
   return (
@@ -38,6 +41,8 @@ function MetricItem({ title, description, badge }) {
 
 export default function Guide() {
   usePageTitle('Mutual Fund Guide');
+  const handleAIAction = useAIActions();
+  const aiContext = buildGuideContext();
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-12">
@@ -170,6 +175,14 @@ export default function Guide() {
           </table>
         </div>
       </motion.div>
+
+      <AIChat
+        context={aiContext}
+        suggestions={SUGGESTIONS.guide}
+        pageName="Guide"
+        pageId="guide"
+        onAction={handleAIAction}
+      />
     </div>
   );
 }

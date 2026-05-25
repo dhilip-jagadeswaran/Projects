@@ -1,14 +1,17 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Search, X, Plus, AlertTriangle, BarChart3, Zap, TrendingUp, TrendingDown, Shield, Star } from 'lucide-react';
-import { getSchemeDetails } from '../services/mfService';
+import { Search, X, Plus, AlertTriangle, BarChart3, Download } from 'lucide-react';
+import { getSchemeDetails, searchSchemes } from '../services/mfService';
+import { exportToPDF } from '../utils/pdfExport';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
 import Disclaimer from '../components/ui/Disclaimer';
 import { parseDate, formatDate, formatDateShort } from '../utils/dateUtils';
 import useSearchSchemes from '../hooks/useSearchSchemes';
 import usePageTitle from '../hooks/usePageTitle';
-import CompareInsights from '../components/compare/CompareInsights';
+import useAIActions from '../hooks/useAIActions';
+import AIChat from '../components/ai/LazyAIChat';
+import { buildCompareContext, SUGGESTIONS } from '../services/pageAI';
 
 const FUND_COLORS = ['#f59e0b', '#14b8a6', '#6366f1', '#f43f5e', '#22c55e'];
 
@@ -22,6 +25,34 @@ const PERIODS = [
   { key: 'Max', days: Infinity },
 ];
 
+const CompareInsights = lazy(() => import('../components/compare/CompareInsights'));
+const FundDNARadar = lazy(() => import('../components/charts/FundDNARadar'));
+const HoldingsOverlap = lazy(() => import('../components/compare/HoldingsOverlap'));
+const FundInfoComparison = lazy(() => import('../components/compare/FundInfoComparison'));
+const ProsConsComparison = lazy(() => import('../components/compare/ProsConsComparison'));
+const SIPReturnsComparison = lazy(() => import('../components/compare/SIPReturnsComparison'));
+const SectorAllocationComparison = lazy(() => import('../components/compare/SectorAllocationComparison'));
+const YearWiseReturns = lazy(() => import('../components/compare/YearWiseReturns'));
+const GrowthComparison = lazy(() => import('../components/compare/GrowthComparison'));
+const RollingReturnsComparison = lazy(() => import('../components/compare/RollingReturnsComparison'));
+const PopularComparisons = lazy(() => import('../components/compare/PopularComparisons'));
+
+function SectionFallback({ className = 'h-32', label = 'Loading section…' }) {
+  return (
+    <div className={`bg-bg-card border border-border rounded-xl px-4 py-6 text-sm text-text-muted animate-pulse ${className}`}>
+      {label}
+    </div>
+  );
+}
+
+function LazySection({ children, className, label }) {
+  return (
+    <Suspense fallback={<SectionFallback className={className} label={label} />}>
+      {children}
+    </Suspense>
+  );
+}
+
 export default function Compare() {
   usePageTitle('Compare Funds');
 
@@ -30,7 +61,9 @@ export default function Compare() {
   const [loading, setLoading] = useState(false);
   const [chartPeriod, setChartPeriod] = useState('1Y');
   const [highlightIdx, setHighlightIdx] = useState(-1);
+  const [exporting, setExporting] = useState(false);
   const searchDropdownRef = useRef(null);
+  const exportRef = useRef(null);
 
   // Use shared search hook instead of duplicated debounce logic
   const { query: searchQuery, setQuery: setSearchQuery, results: searchResults, searching, clearSearch } = useSearchSchemes();
@@ -88,6 +121,27 @@ export default function Compare() {
     setLoading(false);
     clearSearch();
   }, [setSearchParams, clearSearch]);
+
+  // Handle AI-triggered actions — Compare-specific handler for in-page fund loading
+  const compareActionHandler = useCallback(async (action) => {
+    if (action.type === 'compare' && Array.isArray(action.funds)) {
+      setFunds([]);
+      pendingCodes.current.clear();
+      setSearchParams({});
+      for (const fundName of action.funds.slice(0, 5)) {
+        try {
+          const results = await searchSchemes(fundName);
+          if (results.length > 0) {
+            await addFund(results[0].schemeCode);
+          }
+        } catch (e) { console.error('AI compare: search failed for', fundName, e); }
+      }
+      return true; // handled
+    }
+    return false;
+  }, [addFund, setSearchParams]);
+
+  const handleAIAction = useAIActions(compareActionHandler);
 
   const handleKeyDown = useCallback((e) => {
     if (e.key === 'Escape') {
@@ -229,12 +283,47 @@ export default function Compare() {
     { key: 'fundAgeYears', label: 'Fund Age', unit: ' yrs', noHighlight: true },
     { key: 'latestNAV', label: 'Latest NAV', unit: '', prefix: '₹', noHighlight: true },
     { key: 'ath', label: 'All-Time High NAV', unit: '', prefix: '₹', noHighlight: true },
+    // Cost & Size
+    { section: '💰 COST & SIZE' },
+    { key: 'expenseRatio', label: 'Expense Ratio (TER)', unit: '%', lowerBetter: true, tooltip: 'Annual cost of holding this fund. Lower = more of your returns stay with you.' },
+    { key: 'aum', label: 'AUM (₹ Cr)', unit: ' Cr', prefix: '₹', noHighlight: true, tooltip: 'Assets Under Management in Crores. Larger AUM = more investor trust.', formatFn: v => `₹${Number(v).toLocaleString('en-IN', { maximumFractionDigits: 0 })} Cr` },
   ];
+  const aiContext = funds.length >= 2
+    ? buildCompareContext(funds, { chartPeriod })
+    : buildCompareContext([]);
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-6">
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}>
-        <h1 className="text-2xl font-bold text-text-highlight mb-2">Fund Comparator</h1>
+        <div className="flex items-center justify-between mb-2">
+          <h1 className="text-2xl font-bold text-text-highlight">Fund Comparator</h1>
+          {funds.length >= 2 && (
+            <button
+              onClick={async () => {
+                if (!exportRef.current || exporting) return;
+                setExporting(true);
+                try {
+                  const fundNames = funds.map(f => f.meta?.scheme_name?.split(' ').slice(0, 3).join(' ')).join(' vs ');
+                  await exportToPDF(exportRef.current, {
+                    title: 'Fund Comparison Report',
+                    subtitle: fundNames,
+                    filename: `fundlens-compare-${funds.map(f => f.code).join('-')}.pdf`,
+                  });
+                } catch (err) {
+                  console.error('PDF export failed:', err);
+                  alert('PDF export failed: ' + (err.message || 'Unknown error. Try scrolling to the top before exporting.'));
+                } finally {
+                  setExporting(false);
+                }
+              }}
+              disabled={exporting}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-accent-amber text-bg-primary text-sm font-semibold hover:bg-accent-amber-dim transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <Download className="w-4 h-4" />
+              {exporting ? 'Exporting…' : 'Export PDF'}
+            </button>
+          )}
+        </div>
         <p className="text-sm text-text-secondary mb-6">
           Compare up to 5 mutual funds side by side. Metrics are ranked relatively within the compared set.
         </p>
@@ -292,6 +381,9 @@ export default function Compare() {
         </div>
       )}
 
+      {/* ═══ Exportable Content Start ═══ */}
+      <div ref={exportRef}>
+
       {/* Dynamic Fund Summary Dashboard */}
       {funds.length > 0 && (
         <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
@@ -345,7 +437,10 @@ export default function Compare() {
         <div className="text-center py-20">
           <BarChart3 className="w-16 h-16 text-text-muted mx-auto mb-4 opacity-30" />
           <h3 className="text-lg font-semibold text-text-secondary mb-2">No funds selected</h3>
-          <p className="text-sm text-text-muted">Search and add funds above to start comparing</p>
+          <p className="text-sm text-text-muted mb-8">Search and add funds above to start comparing</p>
+          <LazySection className="h-24" label="Loading popular comparisons…">
+            <PopularComparisons />
+          </LazySection>
         </div>
       )}
 
@@ -403,6 +498,10 @@ export default function Compare() {
                 <Tooltip
                   contentStyle={{ background: '#16162a', border: '1px solid #2a2a3e', borderRadius: '8px', fontSize: '11px', color: '#e8e8f0' }}
                   labelFormatter={label => formatDate(label)}
+                  formatter={(value, name) => {
+                    const fund = funds.find(f => `fund_${f.code}` === name);
+                    return [value, fund?.meta?.scheme_name || name];
+                  }}
                 />
                 <Legend
                   formatter={(value) => {
@@ -430,7 +529,79 @@ export default function Compare() {
 
       {/* Smart Insights Panel */}
       {funds.length >= 2 && (
-        <CompareInsights funds={funds} />
+        <LazySection className="h-40" label="Loading smart insights…">
+          <CompareInsights funds={funds} />
+        </LazySection>
+      )}
+
+      {/* Fund DNA Radar */}
+      {funds.length >= 2 && (
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.15 }}
+          className="mb-6"
+        >
+          <LazySection className="h-[28rem]" label="Loading fund DNA…">
+            <FundDNARadar funds={funds} />
+          </LazySection>
+        </motion.div>
+      )}
+
+      {/* Fund Details Comparison (Manager, Benchmark, Min Investment, Risk, etc.) */}
+      {funds.length >= 2 && (
+        <LazySection className="h-56" label="Loading fund details…">
+          <FundInfoComparison funds={funds} />
+        </LazySection>
+      )}
+
+      {/* SIP Returns Comparison */}
+      {funds.length >= 2 && (
+        <LazySection className="h-56" label="Loading SIP comparison…">
+          <SIPReturnsComparison funds={funds} />
+        </LazySection>
+      )}
+
+      {/* Holdings Overlap */}
+      {funds.length >= 2 && (
+        <LazySection className="h-56" label="Loading holdings overlap…">
+          <HoldingsOverlap funds={funds} />
+        </LazySection>
+      )}
+
+      {/* Pros & Cons */}
+      {funds.length >= 2 && (
+        <LazySection className="h-56" label="Loading pros and cons…">
+          <ProsConsComparison funds={funds} />
+        </LazySection>
+      )}
+
+      {/* Sector Allocation */}
+      {funds.length >= 2 && (
+        <LazySection className="h-56" label="Loading sector allocation…">
+          <SectorAllocationComparison funds={funds} />
+        </LazySection>
+      )}
+
+      {/* Year-wise Returns */}
+      {funds.length >= 2 && (
+        <LazySection className="h-56" label="Loading year-wise returns…">
+          <YearWiseReturns funds={funds} />
+        </LazySection>
+      )}
+
+      {/* ₹10K Growth */}
+      {funds.length >= 2 && (
+        <LazySection className="h-56" label="Loading growth comparison…">
+          <GrowthComparison funds={funds} />
+        </LazySection>
+      )}
+
+      {/* Rolling Returns */}
+      {funds.length >= 2 && (
+        <LazySection className="h-56" label="Loading rolling returns…">
+          <RollingReturnsComparison funds={funds} />
+        </LazySection>
       )}
 
       {/* Comparison Table */}
@@ -530,7 +701,7 @@ export default function Compare() {
                           className={`font-mono text-sm ${isBest ? 'text-metric-excellent font-semibold' : ''}`}
                         >
                           {val !== null && val !== undefined
-                            ? `${prefix}${val > 0 && row.unit === '%' ? '+' : ''}${typeof val === 'number' ? val.toFixed(2) : val}${row.unit}`
+                            ? (row.formatFn ? row.formatFn(val) : `${prefix}${val > 0 && row.unit === '%' ? '+' : ''}${typeof val === 'number' ? val.toFixed(2) : val}${row.unit}`)
                             : '—'
                           }
                         </td>
@@ -551,7 +722,19 @@ export default function Compare() {
         </motion.div>
       )}
 
+      </div>
+      {/* ═══ Exportable Content End ═══ */}
+
       {funds.length > 0 && <Disclaimer />}
+
+      {/* AI Chat — always visible; context updates as funds are added */}
+      <AIChat
+        context={aiContext}
+        suggestions={SUGGESTIONS.compare}
+        pageName={funds.length >= 2 ? `${funds.length} Funds` : 'Compare'}
+        pageId="compare"
+        onAction={handleAIAction}
+      />
     </div>
   );
 }

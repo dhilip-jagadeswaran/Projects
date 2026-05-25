@@ -2,11 +2,16 @@ import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { CATEGORIES } from '../data/categories';
+import AIChat from '../components/ai/LazyAIChat';
+import useAIActions from '../hooks/useAIActions';
+import { buildCategoriesContext, SUGGESTIONS } from '../services/pageAI';
 import usePageTitle from '../hooks/usePageTitle';
 
 export default function Categories() {
   usePageTitle('SEBI Fund Categories');
   const navigate = useNavigate();
+  const handleAIAction = useAIActions();
+  const aiContext = buildCategoriesContext(CATEGORIES);
 
   return (
     <div className="max-w-5xl mx-auto px-4 py-8">
@@ -70,6 +75,14 @@ export default function Categories() {
           </motion.div>
         ))}
       </div>
+
+      <AIChat
+        context={aiContext}
+        suggestions={SUGGESTIONS.categories}
+        pageName="Categories"
+        pageId="categories"
+        onAction={handleAIAction}
+      />
     </div>
   );
 }

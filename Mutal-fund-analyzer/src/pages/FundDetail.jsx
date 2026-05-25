@@ -1,14 +1,19 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ArrowLeft, TrendingUp, TrendingDown, GitCompare, Calendar, Building2, Shield, Activity, Clock, Target, Zap, Eye, EyeOff, BarChart2, PieChart } from 'lucide-react';
-import { getSchemeDetails } from '../services/mfService';
+import { getSchemeDetails, getMarketPE } from '../services/mfService';
 import NAVChart from '../components/charts/NAVChart';
 import ReturnsBars from '../components/charts/ReturnsBars';
 import RollingReturnsChart from '../components/charts/RollingReturnsChart';
+import FundDNARadar from '../components/charts/FundDNARadar';
+import PeerRanking from '../components/fund/PeerRanking';
 import CategoryBadge from '../components/ui/CategoryBadge';
 import Disclaimer from '../components/ui/Disclaimer';
+import AIChat from '../components/ai/LazyAIChat';
 import usePageTitle from '../hooks/usePageTitle';
+import useAIActions from '../hooks/useAIActions';
+import { buildFundDetailContext, buildPeerRankingSnapshots, SUGGESTIONS } from '../services/pageAI';
 import useWatchlist from '../hooks/useWatchlist';
 
 function MetricTile({ label, value, unit = '', description, positive, indication }) {
@@ -92,6 +97,8 @@ const INDICATION_RANGES = {
   informationRatio: [[-Infinity,0,'Underperforming','poor'],[0,0.5,'Average','average'],[0.5,1,'Good','good'],[1,Infinity,'Excellent','excellent']],
   // Consistency
   positiveMonthsPct: [[0,50,'Inconsistent','poor'],[50,55,'Average','average'],[55,65,'Consistent','good'],[65,101,'Very Consistent','excellent']],
+  // Cost
+  expenseRatio: [[0,0.5,'Very Low','excellent'],[0.5,1,'Low','good'],[1,1.5,'Moderate','average'],[1.5,2,'High','below_avg'],[2,Infinity,'Very High','poor']],
 };
 
 function getIndication(key, value) {
@@ -112,8 +119,27 @@ export default function FundDetail() {
   const [scheme, setScheme] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [marketPE, setMarketPE] = useState(null);
+  const [peerRankingData, setPeerRankingData] = useState(null);
   const { addToWatchlist, removeFromWatchlist, isWatched } = useWatchlist();
   const watched = isWatched(code);
+  const handleAIAction = useAIActions();
+  const meta = scheme?.meta || {};
+  const navData = scheme?.data || [];
+  const m = scheme?.metrics || {};
+  const gi = scheme?.growwInfo || {};
+  const peerRankingSnapshot = useMemo(() => {
+    if (!peerRankingData) return null;
+    const snapshots = buildPeerRankingSnapshots({
+      schemeCode: code,
+      schemeCategory: meta.scheme_category,
+      peers: peerRankingData.peers,
+      total: peerRankingData.total,
+      peerLimit: peerRankingData.peerLimit,
+    });
+    return snapshots[0] || null;
+  }, [code, meta.scheme_category, peerRankingData]);
+  const aiContext = buildFundDetailContext({ ...meta, scheme_code: code }, m, gi, { peerRankingSnapshot });
 
   usePageTitle(scheme?.meta?.scheme_name || `Fund ${code}`);
 
@@ -124,6 +150,16 @@ export default function FundDetail() {
       .then(data => { setScheme(data); setLoading(false); })
       .catch(err => { setError(err.message); setLoading(false); });
   }, [code]);
+
+  // Fetch market P/E only after scheme loads and only for equity/hybrid categories
+  useEffect(() => {
+    if (!scheme) return;
+    const cat = (scheme?.meta?.scheme_category || '').toLowerCase();
+    const type = (scheme?.meta?.scheme_type || '').toLowerCase();
+    const isEquityOrHybrid = /equity|hybrid|elss|balanced|multi.asset|flexi|large|mid|small|contra|value|focus/i.test(cat + ' ' + type);
+    if (!isEquityOrHybrid) return;
+    getMarketPE().then(pe => { if (pe) setMarketPE(pe); });
+  }, [scheme]);
 
   if (loading) {
     return (
@@ -149,10 +185,6 @@ export default function FundDetail() {
       </div>
     );
   }
-
-  const meta = scheme?.meta || {};
-  const navData = scheme?.data || [];
-  const m = scheme?.metrics || {};
 
   const latestNAV = m.latestNAV || (navData[0] ? parseFloat(navData[0].nav) : null);
   const prevNAV = navData[1] ? parseFloat(navData[1].nav) : null;
@@ -213,11 +245,11 @@ export default function FundDetail() {
             {watched ? 'Watching' : 'Watch'}
           </button>
           <a
-            href={`https://www.moneycontrol.com/mutual-funds/nav/${meta.scheme_name ? meta.scheme_name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/-+$/, '') : 'fund'}/${code}`}
+            href={`https://www.google.com/search?q=${encodeURIComponent((meta.scheme_name || 'Mutual Fund') + ' portfolio allocation')}`}
             target="_blank"
             rel="noopener noreferrer"
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-border text-sm font-semibold text-text-secondary hover:text-accent-indigo hover:border-accent-indigo/30 hover:bg-accent-indigo/5 transition-colors"
-            aria-label="View portfolio allocation & sectors"
+            aria-label="Search portfolio allocation & sectors"
           >
             <PieChart className="w-4 h-4" /> Allocation
           </a>
@@ -226,7 +258,7 @@ export default function FundDetail() {
 
       {/* NAV Chart */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }} className="mb-8">
-        <NAVChart navData={navData} />
+        <NAVChart navData={navData} marketPE={marketPE} />
       </motion.div>
 
       {/* ═══ SECTION 1: Returns ═══ */}
@@ -255,6 +287,31 @@ export default function FundDetail() {
       {/* Rolling Returns Chart */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.22 }} className="mb-8">
         <RollingReturnsChart navData={navData} />
+      </motion.div>
+
+      {/* ═══ Peer Ranking ═══ */}
+      {meta.scheme_category && (
+        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.24 }} className="mb-8">
+          <PeerRanking
+            schemeCode={code}
+            metrics={m}
+            schemeName={meta.scheme_name}
+            schemeCategory={meta.scheme_category}
+            onRankingDataChange={setPeerRankingData}
+          />
+        </motion.div>
+      )}
+
+      {/* ═══ Fund DNA Radar ═══ */}
+      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.245 }} className="mb-8">
+        <FundDNARadar
+          funds={[{
+            name: meta.scheme_name,
+            code: code,
+            color: '#f59e0b',
+            metrics: { ...m, expenseRatio: m.expenseRatio ?? gi.expenseRatio },
+          }]}
+        />
       </motion.div>
 
       {/* ═══ SECTION 2: Risk Metrics ═══ */}
@@ -309,19 +366,82 @@ export default function FundDetail() {
             <MetricTile label="Info Ratio" value={m.informationRatio} indication={getIndication('informationRatio', m.informationRatio)} description="(Fund Return − Benchmark Return) ÷ Tracking Error. Measures consistency of outperformance. >0.5 is good, >1.0 is exceptional. Negative means the fund consistently underperforms the benchmark." positive={m.informationRatio !== undefined ? m.informationRatio > 0 : undefined} />
             <MetricTile label="Benchmark 1Y" value={m.benchmarkReturn1Y} unit="%" indication={getIndication('1Y', m.benchmarkReturn1Y)} description="The Nifty 50 Index Fund's 1-year return over the same period. Compare with this fund's 1Y return to see raw outperformance/underperformance before risk adjustment." />
           </div>
+
+          {/* Market Valuation Context */}
+          {marketPE && (
+            <>
+              <div className="flex items-center gap-2 mt-6 mb-3">
+                <span className="text-xs font-bold text-text-secondary uppercase tracking-wider">Market Valuation Context (Nifty 50)</span>
+                <span className="text-[0.6rem] text-text-muted">as of {marketPE.asOf}</span>
+              </div>
+              <div className="bg-bg-surface/30 border border-border/50 rounded-xl p-3 mb-3">
+                <p className="text-xs text-text-secondary leading-relaxed">
+                  <strong className="text-accent-amber">Why this matters:</strong> The market P/E shows whether the broader market is cheap or expensive right now.
+                  A high market P/E means you're paying more for each rupee of earnings — historically, markets with P/E &gt;26 have delivered lower forward returns.
+                  Fund performance is directly affected by market valuation cycles.
+                </p>
+              </div>
+              <div className="grid grid-cols-3 gap-3">
+                <MetricTile
+                  label="Nifty 50 P/E"
+                  value={marketPE.pe}
+                  description={`Price-to-Earnings ratio of Nifty 50. Current zone: ${marketPE.zoneLabel}. Historical avg ~22x (post-Apr 2021 consolidated basis). Below 18 = undervalued, 22–26 = elevated, >26 = expensive.`}
+                  indication={{ text: marketPE.zoneLabel, type: marketPE.zone === 'cheap' ? 'excellent' : marketPE.zone === 'fair' ? 'good' : marketPE.zone === 'elevated' ? 'average' : 'poor' }}
+                />
+                <MetricTile
+                  label="Nifty 50 P/B"
+                  value={marketPE.pb}
+                  description="Price-to-Book ratio of Nifty 50. Measures how much investors pay vs. the book value of assets. Above 4x is historically expensive for India."
+                />
+                <MetricTile
+                  label="Nifty 50 Div Yield"
+                  value={marketPE.dy}
+                  unit="%"
+                  description="Dividend Yield of Nifty 50. Higher DY often indicates cheaper valuations. Below 1% with high P/E is a cautionary signal."
+                />
+              </div>
+            </>
+          )}
         </motion.div>
       )}
 
-      {/* ═══ SECTION 3c: Portfolio Characteristics (Beta) ═══ */}
-      <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.33 }} className="mb-8">
-        <SectionHeader icon={PieChart} title="Portfolio Characteristics" subtitle="Advanced ratios and holding concentrations. (Note: Data simulated for Phase 1 MVP)" />
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <MetricTile label="Top 5 Holdings" value={20.00} unit="%" description="Percentage of the portfolio invested in the top 5 companies. Higher = more concentrated risk." />
-          <MetricTile label="Top 20 Holdings" value={55.00} unit="%" description="Percentage of the portfolio invested in the top 20 companies." />
-          <MetricTile label="P/E Ratio" value={26.00} description="Price-to-Earnings ratio of the underlying portfolio. Indicates valuation." />
-          <MetricTile label="P/B Ratio" value={3.47} description="Price-to-Book ratio of the underlying portfolio. Another measure of valuation." />
-        </div>
-      </motion.div>
+      {/* ═══ SECTION 3c: Portfolio Characteristics ═══ */}
+      {(gi.holdings?.length > 0 || gi.top5HoldingsPct) && (
+        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.33 }} className="mb-8">
+          <SectionHeader icon={PieChart} title="Portfolio Characteristics" subtitle="Top holdings concentration from latest portfolio disclosure." />
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+            {gi.top5HoldingsPct && <MetricTile label="Top 5 Holdings" value={gi.top5HoldingsPct} unit="%" description="Percentage of the portfolio invested in the top 5 stocks/instruments. Higher = more concentrated risk." />}
+            {gi.top10HoldingsPct && <MetricTile label="Top 10 Holdings" value={gi.top10HoldingsPct} unit="%" description="Percentage of the portfolio invested in the top 10 stocks/instruments." />}
+            {gi.growwRating && <MetricTile label="Groww Rating" value={`${gi.growwRating} / 5`} description="Groww's proprietary fund rating based on returns, risk, and consistency." />}
+            {gi.riskRating && <MetricTile label="Risk Level" value={gi.riskRating} description="Risk classification of the fund based on its portfolio composition and historical volatility." />}
+          </div>
+          {/* Top Holdings Table */}
+          {gi.holdings?.length > 0 && (
+            <div className="bg-bg-card border border-border rounded-xl overflow-hidden">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border/50">
+                    <th className="px-5 py-2.5 text-left text-[0.65rem] text-text-muted font-semibold uppercase tracking-wider">#</th>
+                    <th className="px-5 py-2.5 text-left text-[0.65rem] text-text-muted font-semibold uppercase tracking-wider">Holding</th>
+                    {gi.holdings[0]?.sector && <th className="px-5 py-2.5 text-left text-[0.65rem] text-text-muted font-semibold uppercase tracking-wider hidden sm:table-cell">Sector</th>}
+                    <th className="px-5 py-2.5 text-right text-[0.65rem] text-text-muted font-semibold uppercase tracking-wider">Weight</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {gi.holdings.slice(0, 10).map((h, i) => (
+                    <tr key={i} className="border-t border-border/30">
+                      <td className="px-5 py-2 text-text-muted text-xs">{i + 1}</td>
+                      <td className="px-5 py-2 text-text-primary font-medium">{h.name}</td>
+                      {h.sector && <td className="px-5 py-2 text-text-secondary text-xs hidden sm:table-cell">{h.sector}</td>}
+                      <td className="px-5 py-2 text-right text-text-highlight font-mono">{parseFloat(h.pct).toFixed(2)}%</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </motion.div>
+      )}
 
       {/* ═══ SECTION 4: Consistency ═══ */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.35 }} className="mb-8">
@@ -333,6 +453,27 @@ export default function FundDetail() {
           <MetricTile label="Current NAV" value={latestNAV ? parseFloat(latestNAV.toFixed(4)) : null} description="Latest Net Asset Value per unit." />
         </div>
       </motion.div>
+
+      {/* ═══ SECTION 4b: Cost & Expense ═══ */}
+      {(m.expenseRatio !== undefined || gi.aum) && (
+        <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.37 }} className="mb-8">
+          <SectionHeader icon={Zap} title="Cost & Size" subtitle="How much does it cost to hold? How big is the fund?" />
+          <div className="bg-bg-surface/50 border border-border rounded-xl p-4 mb-4">
+            <p className="text-xs text-text-secondary leading-relaxed">
+              <strong className="text-accent-amber">Total Expense Ratio (TER)</strong> is the annual fee charged by the fund. Lower TER = more of your returns stay with you.
+              Direct plans always have lower TER than Regular plans. <strong className="text-accent-teal">AUM</strong> (Assets Under Management) shows fund size — very large AUM in small-cap funds can limit agility.
+            </p>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            <MetricTile label="Expense Ratio (TER)" value={m.expenseRatio} unit="%" indication={getIndication('expenseRatio', m.expenseRatio)} description="Total Expense Ratio — the annual cost of holding this fund. Includes management fee, admin charges, and distribution costs. Deducted daily from NAV. Direct plans have 0.5-1.5% lower TER than Regular plans." positive={m.expenseRatio !== undefined ? m.expenseRatio < 1 : undefined} />
+            <MetricTile label="AUM" value={gi.aum ? `₹${gi.aum.toLocaleString('en-IN', { maximumFractionDigits: 0 })} Cr` : null} description="Assets Under Management in Crores (₹). Larger AUM = more investor trust. But very high AUM in small-cap funds can limit the manager's ability to enter/exit positions quickly." />
+            {gi.fundManager && <MetricTile label="Fund Manager" value={gi.fundManager} description="The portfolio manager responsible for investment decisions. Experienced managers with consistent track records are preferred." />}
+            {gi.exitLoad && <MetricTile label="Exit Load" value={gi.exitLoad} description="Fee charged when you redeem units before a specified period. Usually 1% if redeemed within 1 year for equity funds." />}
+            {gi.minInvestment && <MetricTile label="Min Investment" value={`₹${Number(gi.minInvestment).toLocaleString('en-IN')}`} description="Minimum lumpsum investment amount required." />}
+            {gi.minSIP && <MetricTile label="Min SIP" value={`₹${Number(gi.minSIP).toLocaleString('en-IN')}`} description="Minimum Systematic Investment Plan amount per instalment." />}
+          </div>
+        </motion.div>
+      )}
 
       {/* ═══ SECTION 5: Fund Info ═══ */}
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.4 }} className="mb-8">
@@ -347,7 +488,13 @@ export default function FundDetail() {
                 ['SEBI Category', meta.scheme_category],
                 ['Scheme Code', code],
                 ['Fund Age', m.fundAgeYears ? `${m.fundAgeYears} years` : '—'],
-                ['Inception Date', m.inceptionDate || '—'],
+                ['Inception Date', m.inceptionDate || gi.launchDate || '—'],
+                ['Expense Ratio (TER)', m.expenseRatio !== undefined ? `${m.expenseRatio}%` : '—'],
+                ['AUM', gi.aum ? `₹${gi.aum.toLocaleString('en-IN', { maximumFractionDigits: 0 })} Cr` : '—'],
+                ['Fund Manager', gi.fundManager || '—'],
+                ['Exit Load', gi.exitLoad || '—'],
+                ['Benchmark', gi.benchmark || '—'],
+                ['Risk Rating', gi.riskRating || '—'],
                 ['NAV Data Points', m.dataPoints ? m.dataPoints.toLocaleString() : navData.length ? navData.length.toLocaleString() : '—'],
                 ['All-Time High NAV', m.ath ? `₹${m.ath}` : '—'],
               ].map(([label, value]) => (
@@ -383,6 +530,15 @@ export default function FundDetail() {
 
       {/* Disclaimer */}
       <Disclaimer />
+
+      {/* AI Chat */}
+      <AIChat
+        context={aiContext}
+        suggestions={SUGGESTIONS.fundDetail}
+        pageName={meta.scheme_name?.split(' ').slice(0, 3).join(' ') || 'Fund'}
+        pageId="fund-detail"
+        onAction={handleAIAction}
+      />
     </div>
   );
 }

@@ -111,16 +111,6 @@ function RollingReturnsChart({ navData }) {
   }, []);
 
   const hasAnyData = Object.values(rollingData).some(arr => arr.length > 0);
-  if (!hasAnyData) {
-    return (
-      <div className="bg-bg-card border border-border rounded-xl p-5">
-        <h3 className="text-sm font-semibold text-text-secondary mb-3">Rolling Returns</h3>
-        <div className="h-32 flex items-center justify-center text-text-muted text-sm">
-          Not enough NAV history for rolling returns
-        </div>
-      </div>
-    );
-  }
 
   // ─── SVG Math & Dimensions ───────────────────────────────────────────────
   const W = 800, H = 280, PAD = { top: 20, right: 20, bottom: 24, left: 54 };
@@ -140,8 +130,14 @@ function RollingReturnsChart({ navData }) {
   const yMax = globalMax + prRange * 0.1;
   const yRange = yMax - yMin;
 
-  const xFor = i => PAD.left + (i / Math.max(chartData.length - 1, 1)) * (W - PAD.left - PAD.right);
-  const yFor = val => PAD.top + (1 - (val - yMin) / yRange) * (H - PAD.top - PAD.bottom);
+  const xFor = useCallback(
+    (i) => PAD.left + (i / Math.max(chartData.length - 1, 1)) * (W - PAD.left - PAD.right),
+    [chartData.length]
+  );
+  const yFor = useCallback(
+    (val) => PAD.top + (1 - (val - yMin) / yRange) * (H - PAD.top - PAD.bottom),
+    [yMin, yRange]
+  );
 
   // Generate paths for each active window
   const linesMap = useMemo(() => {
@@ -156,7 +152,7 @@ function RollingReturnsChart({ navData }) {
       lines[wKey] = validPoints.join(' ');
     }
     return lines;
-  }, [chartData, activeWindows, yMin, yRange]);
+  }, [chartData, activeWindows, xFor, yFor]);
 
   const yLabels = hasData ? [yMin, yMin + yRange * 0.25, yMin + yRange * 0.5, yMin + yRange * 0.75, yMax] : [];
   const labelIdxs = hasData ? [0, Math.floor(chartData.length * 0.25), Math.floor(chartData.length * 0.5), Math.floor(chartData.length * 0.75), chartData.length - 1] : [];
@@ -230,6 +226,17 @@ function RollingReturnsChart({ navData }) {
   // Dynamic height based on number of active windows plotted
   const badgeH = 26 + (activeWindows.length * 18);
   const badgeX = Math.min(Math.max(selMidX - badgeW / 2, PAD.left), W - PAD.right - badgeW);
+
+  if (!hasAnyData) {
+    return (
+      <div className="bg-bg-card border border-border rounded-xl p-5">
+        <h3 className="text-sm font-semibold text-text-secondary mb-3">Rolling Returns</h3>
+        <div className="h-32 flex items-center justify-center text-text-muted text-sm">
+          Not enough NAV history for rolling returns
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="bg-bg-card border border-border rounded-xl p-5">

@@ -1,5 +1,5 @@
 {
-  "name": "fundlens",
+  "name": "fundametrix",
   "private": true,
   "version": "1.0.0",
   "type": "module",
@@ -14,11 +14,15 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@github/copilot-sdk": "^0.3.0",
+    "@react-oauth/google": "^0.13.5",
     "clsx": "^2.1.1",
     "compression": "^1.8.1",
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "framer-motion": "^12.34.3",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.2.1",
     "lucide-react": "^0.575.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

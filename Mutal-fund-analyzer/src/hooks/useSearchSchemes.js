@@ -17,8 +17,14 @@ export default function useSearchSchemes({ debounceMs = 300, minChars = 2 } = {}
   const [searching, setSearching] = useState(false);
   const abortRef = useRef(null);
 
+  const cancelInFlightSearch = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+  }, []);
+
   useEffect(() => {
     if (query.length < minChars) {
+      cancelInFlightSearch();
       setResults([]); // eslint-disable-line react-hooks/set-state-in-effect
       setSearching(false); // eslint-disable-line react-hooks/set-state-in-effect
       return;
@@ -26,34 +32,39 @@ export default function useSearchSchemes({ debounceMs = 300, minChars = 2 } = {}
 
     setSearching(true);
     const timer = setTimeout(async () => {
-      // Cancel previous in-flight request tracking
-      const requestId = Date.now();
-      abortRef.current = requestId;
+      cancelInFlightSearch();
+      const controller = new AbortController();
+      abortRef.current = controller;
 
       try {
-        const data = await searchSchemes(query);
-        // Only update if this is still the latest request
-        if (abortRef.current === requestId) {
+        const data = await searchSchemes(query, { signal: controller.signal });
+        if (abortRef.current === controller) {
           setResults(data);
         }
-      } catch {
-        if (abortRef.current === requestId) {
+      } catch (error) {
+        if (error.name !== 'AbortError' && abortRef.current === controller) {
           setResults([]);
         }
-      }
-      if (abortRef.current === requestId) {
-        setSearching(false);
+      } finally {
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setSearching(false);
+        }
       }
     }, debounceMs);
 
-    return () => clearTimeout(timer);
-  }, [query, debounceMs, minChars]);
+    return () => {
+      clearTimeout(timer);
+      cancelInFlightSearch();
+    };
+  }, [query, debounceMs, minChars, cancelInFlightSearch]);
 
   const clearSearch = useCallback(() => {
+    cancelInFlightSearch();
     setQuery('');
     setResults([]);
     setSearching(false);
-  }, []);
+  }, [cancelInFlightSearch]);
 
   return { query, setQuery, results, searching, clearSearch };
 }

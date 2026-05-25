@@ -6,6 +6,9 @@ import { getAllSchemes } from '../services/mfService';
 import { CATEGORIES } from '../data/categories';
 import useSearchSchemes from '../hooks/useSearchSchemes';
 import usePageTitle from '../hooks/usePageTitle';
+import AIChat from '../components/ai/LazyAIChat';
+import useAIActions from '../hooks/useAIActions';
+import { buildHomeContext, SUGGESTIONS } from '../services/pageAI';
 
 export default function Home() {
   usePageTitle(); // Default title for homepage
@@ -15,6 +18,7 @@ export default function Home() {
   const [highlightIdx, setHighlightIdx] = useState(-1);
   const dropdownRef = useRef(null);
   const navigate = useNavigate();
+  const handleAIAction = useAIActions();
 
   // Reset highlight when results change — intentional UI reset
   useEffect(() => { setHighlightIdx(-1); }, [results]); // eslint-disable-line react-hooks/set-state-in-effect
@@ -60,6 +64,7 @@ export default function Home() {
     'SBI Contra', 'HDFC Mid', 'Axis Long Term', 'Parag Parikh Flexi',
     'Nippon Liquid', 'UTI Nifty 50', 'ICICI Prudential Balanced',
   ];
+  const aiContext = buildHomeContext({ totalSchemes, categories: CATEGORIES, presets });
 
   return (
     <div className="min-h-screen">
@@ -240,11 +245,11 @@ export default function Home() {
           </div>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <button onClick={() => navigate('/sip-calculator')} className="w-full text-left glass-card p-6 group">
+          <button onClick={() => navigate('/tools/sip')} className="w-full text-left glass-card p-6 group">
             <h3 className="text-lg font-bold text-text-primary group-hover:text-accent-amber transition-colors mb-2">SIP Return Calculator</h3>
             <p className="text-sm text-text-secondary">Calculate compound returns and wealth projection for your monthly SIP investments.</p>
           </button>
-          <button onClick={() => navigate('/ter-calculator')} className="w-full text-left glass-card p-6 group">
+          <button onClick={() => navigate('/tools/ter')} className="w-full text-left glass-card p-6 group">
             <h3 className="text-lg font-bold text-text-primary group-hover:text-accent-teal transition-colors mb-2">TER Impact Calculator</h3>
             <p className="text-sm text-text-secondary">Analyze exactly how much money the Total Expense Ratio (TER) eats away over long holding periods.</p>
           </button>
@@ -253,19 +258,42 @@ export default function Home() {
 
       {/* CTA Section */}
       <section className="max-w-5xl mx-auto px-4 pb-16">
-        <div className="glass-card p-8 text-center bg-gradient-to-r from-accent-amber/5 via-transparent to-accent-teal/5">
-          <h3 className="text-xl font-bold text-text-highlight mb-2">Ready to Compare?</h3>
-          <p className="text-sm text-text-secondary mb-6">
-            Go head-to-head: compare up to 5 funds side by side with category-specific metrics
-          </p>
-          <button
-            onClick={() => navigate('/compare')}
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-accent-amber text-bg-primary font-semibold text-sm hover:bg-accent-amber-dim transition-colors"
-          >
-            Start Comparing <ArrowRight className="w-4 h-4" />
-          </button>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="glass-card p-8 text-center bg-gradient-to-br from-blue-500/10 to-transparent border-blue-500/20">
+            <h3 className="text-xl font-bold text-text-highlight mb-2">Build Your Portfolio</h3>
+            <p className="text-sm text-text-secondary mb-6">
+              A guided workflow to help you choose the right SEBI categories and select top funds.
+            </p>
+            <button
+              onClick={() => navigate('/build-portfolio')}
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-blue-600 text-white font-semibold text-sm hover:bg-blue-700 transition-colors"
+            >
+              Start Building
+            </button>
+          </div>
+          
+          <div className="glass-card p-8 text-center bg-gradient-to-r from-accent-amber/5 via-transparent to-accent-teal/5">
+            <h3 className="text-xl font-bold text-text-highlight mb-2">Ready to Compare?</h3>
+            <p className="text-sm text-text-secondary mb-6">
+              Go head-to-head: compare up to 5 funds side by side with category-specific metrics
+            </p>
+            <button
+              onClick={() => navigate('/compare')}
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-accent-amber text-bg-primary font-semibold text-sm hover:bg-accent-amber-dim transition-colors"
+            >
+              Start Comparing <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </section>
+
+      <AIChat
+        context={aiContext}
+        suggestions={SUGGESTIONS.home}
+        pageName="Home"
+        pageId="home"
+        onAction={handleAIAction}
+      />
     </div>
   );
 }

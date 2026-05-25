@@ -76,6 +76,46 @@
   ::-webkit-scrollbar-thumb:hover {
     background: var(--color-border-hover);
   }
+
+  /* Range slider — dark track */
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--color-bg-surface);
+    outline: none;
+    cursor: pointer;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--color-accent-teal);
+    border: 3px solid var(--color-bg-primary);
+    box-shadow: 0 0 8px rgba(20, 184, 166, 0.4);
+    cursor: pointer;
+    transition: transform 0.15s ease;
+  }
+  input[type="range"]::-webkit-slider-thumb:hover {
+    transform: scale(1.2);
+  }
+  input[type="range"]::-moz-range-track {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--color-bg-surface);
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: var(--color-accent-teal);
+    border: 3px solid var(--color-bg-primary);
+    box-shadow: 0 0 8px rgba(20, 184, 166, 0.4);
+    cursor: pointer;
+  }
 }
 
 /* ===== Animations ===== */
@@ -282,4 +322,19 @@
 :focus-visible {
   outline: 2px solid var(--color-accent-amber);
   outline-offset: 2px;
+}
+
+/* ===== PDF Export Mode ===== */
+.pdf-export-mode {
+  padding: 16px;
+  background: var(--color-bg-primary);
+  border-radius: 0;
+}
+
+.pdf-export-mode .group-hover\:opacity-100 {
+  opacity: 1;
+}
+
+.pdf-export-mode button[title="Remove fund"] {
+  display: none;
 }

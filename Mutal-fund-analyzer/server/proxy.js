@@ -13,6 +13,7 @@ import { readFileSync, writeFileSync, existsSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { execFileSync } from 'child_process';
+import { copilotChat, isCopilotAvailable, stopCopilot } from './copilotClient.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -37,7 +38,7 @@ const app = express();
 // ─── CORS (restricted) ──────────────────────────────────────────────────────
 app.use(cors({
   origin: CONFIG.CORS_ORIGIN === '*' ? true : CONFIG.CORS_ORIGIN.split(','),
-  methods: ['GET'],
+  methods: ['GET', 'POST'],
   maxAge: 86400,
 }));
 app.use(compression());
@@ -254,6 +255,12 @@ function gracefulShutdown(signal) {
   if (_shuttingDown) return;
   _shuttingDown = true;
   console.log(`\n${signal} — shutting down gracefully…`);
+  
+  if (AI_PROVIDER === 'copilot') {
+    // Fire and forget since we are inside a callback
+    stopCopilot().catch(e => console.warn(`Copilot stop error: ${e.message}`));
+  }
+  
   saveCacheSnapshot();
   if (_server) {
     _server.close(() => {
@@ -271,6 +278,107 @@ function gracefulShutdown(signal) {
 }
 process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
 process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+// ─── Groww API Helpers (expense ratio + AUM) ─────────────────────────────────
+const GROWW_SEARCH_BASE = 'https://groww.in/v1/api/search/v1/entity';
+const GROWW_DETAIL_BASE = 'https://groww.in/v1/api/data/mf/web/v1/scheme/search';
+
+/**
+ * Fetch expense ratio + AUM from Groww's public API.
+ * Two-step: 1) search by scheme name → get search_id, 2) fetch detail → get expense_ratio + aum
+ * Returns { expenseRatio, aum, fundManager, exitLoad, holdings, riskRating } or null on failure.
+ */
+async function fetchGrowwSchemeInfo(schemeName) {
+  if (!schemeName || typeof schemeName !== 'string') return null;
+
+  const ck = `groww_info_${schemeName.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 80)}`;
+  const cached = cacheGet(ck);
+  if (cached) return cached;
+
+  try {
+    // Step 1: Search Groww by scheme name (use first ~5 words to get good matches)
+    const searchTerms = schemeName
+      .replace(/\s*-\s*(Direct|Regular)\s*(Plan)?\s*-?\s*(Growth|IDCW|Dividend).*$/i, '')
+      .trim()
+      .slice(0, 80);
+
+    const searchUrl = `${GROWW_SEARCH_BASE}?entity_type=scheme&q=${encodeURIComponent(searchTerms)}&size=5`;
+    const searchStdout = execFileSync('curl', [
+      '-s', '--http1.1', '--compressed',
+      '--max-time', '10',
+      '-H', 'User-Agent: Mozilla/5.0',
+      searchUrl,
+    ], { maxBuffer: 2 * 1024 * 1024, timeout: 15000 });
+
+    const searchResult = JSON.parse(searchStdout.toString().trim());
+    const candidates = searchResult?.content || [];
+    if (candidates.length === 0) return null;
+
+    // Find best match: prefer direct-growth if scheme name suggests it
+    const isDirectGrowth = /direct/i.test(schemeName) && /growth/i.test(schemeName);
+    const match = isDirectGrowth
+      ? (candidates.find(c => /direct.*growth/i.test(c.search_id)) || candidates[0])
+      : candidates[0];
+
+    const searchId = match.search_id;
+    if (!searchId) return null;
+
+    // Step 2: Fetch scheme detail from Groww
+    const detailUrl = `${GROWW_DETAIL_BASE}/${encodeURIComponent(searchId)}`;
+    const detailStdout = execFileSync('curl', [
+      '-s', '--http1.1', '--compressed',
+      '--max-time', '10',
+      '-H', 'User-Agent: Mozilla/5.0',
+      detailUrl,
+    ], { maxBuffer: 5 * 1024 * 1024, timeout: 15000 });
+
+    const detail = JSON.parse(detailStdout.toString().trim());
+    if (!detail || detail.error) return null;
+
+    const info = {
+      expenseRatio: detail.expense_ratio ? parseFloat(detail.expense_ratio) : null,
+      aum: detail.aum ? parseFloat(detail.aum) : null, // in Crores
+      fundManager: detail.fund_manager || null,
+      exitLoad: detail.exit_load || null,
+      riskRating: detail.return_stats?.[0]?.risk || null,
+      benchmark: detail.benchmark_name || detail.benchmark || null,
+      minInvestment: detail.min_investment_amount || null,
+      minSIP: detail.min_sip_investment || null,
+      launchDate: detail.launch_date || null,
+      category: detail.category || null,
+      subCategory: detail.sub_category || null,
+      growwRating: detail.groww_rating || null,
+      growwSearchId: searchId,
+    };
+
+    // Extract top holdings if available
+    const holdings = detail.holdings || detail.top_holdings || detail.scheme_holdings || [];
+    if (Array.isArray(holdings) && holdings.length > 0) {
+      info.holdings = holdings.slice(0, 20).map(h => ({
+        name: h.company_name || h.name || h.holding_name || '',
+        pct: h.corpus_per || h.percentage || h.weight || h.holding_percentage || 0,
+        sector: h.sector_name || h.sector || '',
+      })).filter(h => h.name);
+
+      // Compute top-5 and top-10 concentration
+      const sortedPcts = info.holdings.map(h => parseFloat(h.pct) || 0).sort((a, b) => b - a);
+      if (sortedPcts.length >= 5) {
+        info.top5HoldingsPct = parseFloat(sortedPcts.slice(0, 5).reduce((a, b) => a + b, 0).toFixed(2));
+      }
+      if (sortedPcts.length >= 10) {
+        info.top10HoldingsPct = parseFloat(sortedPcts.slice(0, 10).reduce((a, b) => a + b, 0).toFixed(2));
+      }
+    }
+
+    // Cache for 24 hours (TER/AUM don't change frequently)
+    cacheSet(ck, info, 24 * 60 * 60 * 1000);
+    console.log(`[Groww] Fetched info for "${searchTerms}": TER=${info.expenseRatio}%, AUM=₹${info.aum}Cr`);
+    return info;
+  } catch (err) {
+    console.warn(`[Groww] Failed for "${schemeName}": ${err.message?.substring(0, 80)}`);
+    return null;
+  }
+}
 
 // ─── mfapi.in Helpers (secure, using execFileSync) ──────────────────────────
 const MFAPI_BASE = 'https://api.mfapi.in';
@@ -316,6 +424,26 @@ function mfapiFetch(urlPath, timeoutMs = CONFIG.FETCH_TIMEOUT_MS) {
 let _schemeMaster = null;
 let _schemeMasterExpiry = 0;
 let _amfiSchemeMap = null;
+let _schemeSearchIndex = null;
+
+function normalizeSearchText(text) {
+  return String(text || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function buildSchemeSearchIndex(masterList = []) {
+  return masterList.map(({ schemeCode, schemeName }) => {
+    const lowerName = String(schemeName || '').toLowerCase();
+    return {
+      schemeCode,
+      schemeName,
+      normalizedName: normalizeSearchText(schemeName),
+      isDirect: lowerName.includes('direct'),
+      isGrowth: lowerName.includes('growth'),
+      isIncomeOption: lowerName.includes('idcw') || lowerName.includes('dividend'),
+      lengthPenalty: Math.floor(lowerName.length / 20),
+    };
+  });
+}
 
 function fetchAMFIText() {
   // SECURITY: execFileSync with array args
@@ -379,7 +507,11 @@ async function getSchemeMaster() {
 
   const ck = 'scheme_master';
   const cached = cacheGet(ck);
-  if (cached) { _schemeMaster = cached; return cached; }
+  if (cached) {
+    _schemeMaster = cached;
+    _schemeSearchIndex = buildSchemeSearchIndex(cached);
+    return cached;
+  }
 
   return coalescedFetch(ck, async () => {
     console.log('[AMFI] Fetching scheme master from NAVAll.txt…');
@@ -398,6 +530,7 @@ async function getSchemeMaster() {
     const { schemes, masterList } = parseAMFIText(text);
     _amfiSchemeMap = schemes;
     _schemeMaster = masterList;
+    _schemeSearchIndex = buildSchemeSearchIndex(masterList);
     _schemeMasterExpiry = Date.now() + CONFIG.MASTER_TTL_MS;
     cacheSet(ck, masterList, CONFIG.MASTER_TTL_MS);
     cacheSet('amfi_nav_all', schemes, CONFIG.MASTER_TTL_MS);
@@ -738,6 +871,7 @@ function sanitizeQuery(str, maxLen = 100) {
 app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ready',
+    aiProvider: AI_PROVIDER,
     cache: _cache.size,
     uptime: Math.floor(process.uptime()),
     schemeMasterLoaded: !!_schemeMaster,
@@ -831,24 +965,23 @@ app.get('/api/search', async (req, res) => {
     const q = sanitizeQuery(req.query.q).toLowerCase();
     if (!q || q.length < 2) return res.json({ success: true, data: [] });
 
-    const schemes = await getSchemeMaster();
+    await getSchemeMaster();
     // Strip hyphens, dots, etc. so 'mid-cap' or 'S.B.I' don't break matching
     const ultraCleanTerms = q.replace(/[^a-z0-9\s]/g, '').split(/\s+/).filter(Boolean);
+    const searchIndex = _schemeSearchIndex || [];
 
     const matched = [];
-    for (const s of schemes) {
+    for (const s of searchIndex) {
       const name = (s.schemeName || '').toLowerCase();
-      // Remove EVERYTHING except alphanumeric chars from the target string (e.g. "HDFC Mid-Cap" -> "hdfcmidcap")
-      const ultraCleanName = name.replace(/[^a-z0-9]/g, '');
       
-      if (!ultraCleanTerms.every(t => ultraCleanName.includes(t))) continue;
+      if (!ultraCleanTerms.every(t => s.normalizedName.includes(t))) continue;
 
       let score = 0;
-      if (name.includes('direct')) score += 20;
-      if (name.includes('growth')) score += 15;
-      if (name.includes('idcw') || name.includes('dividend')) score -= 10;
+      if (s.isDirect) score += 20;
+      if (s.isGrowth) score += 15;
+      if (s.isIncomeOption) score -= 10;
       if (name.startsWith(q)) score += 10;
-      score -= Math.floor(name.length / 20);
+      score -= s.lengthPenalty;
 
       matched.push({ ...s, _score: score });
     }
@@ -878,27 +1011,45 @@ app.get('/api/scheme/:code', async (req, res) => {
     const ck = `scheme_${code}`;
     const cached = cacheGet(ck);
     if (cached) {
-      // Cache hit — but check if benchmark metrics are missing for an equity fund (stale cache from before benchmark feature)
+      let dirty = false;
+
+      // Backfill benchmark metrics if missing for an equity fund (stale cache from before benchmark feature)
       const needsBenchmark = cached.metrics && cached.metrics.alpha === null && getBenchmarkCode(cached.meta || {}) !== null;
-      if (!needsBenchmark) {
-        setCacheHeaders(res, 1800);
-        return res.json({ success: true, data: cached });
-      }
-      // Equity fund with missing benchmark — recompute and update cache
-      try {
-        const benchmarkCode = getBenchmarkCode(cached.meta || {});
-        const benchData = String(benchmarkCode) === code
-          ? cached
-          : await fetchBenchmarkNAV(benchmarkCode);
-        if (benchData?.data) {
-          const bm = computeBenchmarkMetrics(cached.data, benchData.data, CONFIG.RISK_FREE_RATE);
-          Object.assign(cached.metrics, bm);
-          cacheSet(ck, cached, CONFIG.SCHEME_TTL_MS);
-          console.log(`[Benchmark] Backfilled for cached scheme ${code}: alpha=${bm.alpha}`);
+      if (needsBenchmark) {
+        try {
+          const benchmarkCode = getBenchmarkCode(cached.meta || {});
+          const benchData = String(benchmarkCode) === code
+            ? cached
+            : await fetchBenchmarkNAV(benchmarkCode);
+          if (benchData?.data) {
+            const bm = computeBenchmarkMetrics(cached.data, benchData.data, CONFIG.RISK_FREE_RATE);
+            Object.assign(cached.metrics, bm);
+            dirty = true;
+            console.log(`[Benchmark] Backfilled for cached scheme ${code}: alpha=${bm.alpha}`);
+          }
+        } catch (e) {
+          console.warn(`[Benchmark] Backfill failed for ${code}: ${e.message?.substring(0, 80)}`);
         }
-      } catch (e) {
-        console.warn(`[Benchmark] Backfill failed for ${code}: ${e.message?.substring(0, 80)}`);
       }
+
+      // Backfill Groww data (expense ratio, AUM) if missing
+      const needsGroww = cached.metrics && cached.metrics.expenseRatio === undefined && !cached.growwInfo;
+      if (needsGroww && cached.meta?.scheme_name) {
+        try {
+          const growwInfo = await fetchGrowwSchemeInfo(cached.meta.scheme_name);
+          if (growwInfo) {
+            cached.growwInfo = growwInfo;
+            if (growwInfo.expenseRatio !== null) cached.metrics.expenseRatio = growwInfo.expenseRatio;
+            if (growwInfo.aum !== null) cached.metrics.aum = growwInfo.aum;
+            dirty = true;
+            console.log(`[Groww] Backfilled for cached scheme ${code}: TER=${growwInfo.expenseRatio}%, AUM=₹${growwInfo.aum}Cr`);
+          }
+        } catch (e) {
+          console.warn(`[Groww] Backfill failed for ${code}: ${e.message?.substring(0, 80)}`);
+        }
+      }
+
+      if (dirty) cacheSet(ck, cached, CONFIG.SCHEME_TTL_MS);
       setCacheHeaders(res, 1800);
       return res.json({ success: true, data: cached });
     }
@@ -927,6 +1078,19 @@ app.get('/api/scheme/:code', async (req, res) => {
             }
           } catch (e) {
             console.warn(`[Benchmark] Failed for ${code}: ${e.message?.substring(0, 80)}`);
+          }
+
+          // Enrich with expense ratio + AUM from Groww (non-blocking)
+          try {
+            const growwInfo = await fetchGrowwSchemeInfo(result.meta?.scheme_name || '');
+            if (growwInfo) {
+              result.growwInfo = growwInfo;
+              // Also inject key fields into metrics for easy frontend access
+              if (growwInfo.expenseRatio !== null) result.metrics.expenseRatio = growwInfo.expenseRatio;
+              if (growwInfo.aum !== null) result.metrics.aum = growwInfo.aum;
+            }
+          } catch (e) {
+            console.warn(`[Groww] Enrichment failed for ${code}: ${e.message?.substring(0, 80)}`);
           }
 
           cacheSet(ck, result, CONFIG.SCHEME_TTL_MS);
@@ -989,6 +1153,40 @@ app.get('/api/compare', async (req, res) => {
   }
 });
 
+// Scheme info (expense ratio + AUM from Groww)
+app.get('/api/scheme-info/:code', async (req, res) => {
+  try {
+    const code = req.params.code;
+    if (!isValidSchemeCode(code)) {
+      return res.status(400).json({ success: false, error: 'Invalid scheme code.' });
+    }
+
+    // Get scheme name from cache or AMFI master
+    let schemeName = '';
+    const schemeData = cacheGet(`scheme_${code}`);
+    if (schemeData?.meta?.scheme_name) {
+      schemeName = schemeData.meta.scheme_name;
+    } else {
+      const amfi = await parseAMFINAV();
+      schemeName = amfi[code]?.schemeName || '';
+    }
+
+    if (!schemeName) {
+      return res.status(404).json({ success: false, error: 'Scheme not found' });
+    }
+
+    const info = await fetchGrowwSchemeInfo(schemeName);
+    if (!info) {
+      return res.status(404).json({ success: false, error: 'Scheme info not available from external source' });
+    }
+
+    setCacheHeaders(res, 3600);
+    res.json({ success: true, data: info });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
 // AMFI NAV file (parsed)
 app.get('/api/nav-all', async (_req, res) => {
   try {
@@ -998,6 +1196,380 @@ app.get('/api/nav-all', async (_req, res) => {
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
   }
+});
+
+// ─── Market PE (Nifty 50 P/E, P/B, DY from NSE) ─────────────────────────────
+/**
+ * Fetch Nifty 50 current P/E, P/B, Dividend Yield from NSE's allIndices API.
+ * Returns { pe, pb, dy, indexValue, zone, asOf } or null on failure.
+ */
+async function fetchNiftyPE() {
+  const ck = 'nifty50_pe';
+  const cached = cacheGet(ck);
+  if (cached) return cached;
+
+  try {
+    const stdout = execFileSync('curl', [
+      '-s', '--http1.1', '--compressed',
+      '--max-time', '10',
+      '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
+      '-H', 'Accept: application/json',
+      '-H', 'Referer: https://www.nseindia.com/',
+      'https://www.nseindia.com/api/allIndices',
+    ], { maxBuffer: 2 * 1024 * 1024, timeout: 15000 });
+
+    const result = JSON.parse(stdout.toString().trim());
+    const indices = result?.data || [];
+    const nifty50 = indices.find(idx => idx.index === 'NIFTY 50' || idx.indexSymbol === 'NIFTY 50');
+
+    if (!nifty50) return null;
+
+    const pe = parseFloat(nifty50.pe) || null;
+    const pb = parseFloat(nifty50.pb) || null;
+    const dy = parseFloat(nifty50.dy) || null;
+    const indexValue = parseFloat(nifty50.last) || null;
+
+    // P/E zone classification based on Nifty 50 historical bands
+    // Historical avg ~22 (consolidated EPS basis post-Apr 2021)
+    let zone = 'fair';
+    let zoneLabel = 'Fair Value';
+    if (pe !== null) {
+      if (pe < 18)       { zone = 'cheap';      zoneLabel = 'Undervalued'; }
+      else if (pe < 22)  { zone = 'fair';        zoneLabel = 'Fair Value'; }
+      else if (pe < 26)  { zone = 'elevated';    zoneLabel = 'Elevated'; }
+      else               { zone = 'expensive';   zoneLabel = 'Expensive'; }
+    }
+
+    const data = {
+      pe, pb, dy, indexValue,
+      zone, zoneLabel,
+      indexName: 'Nifty 50',
+      asOf: new Date().toISOString().split('T')[0],
+    };
+
+    // Cache for 4 hours — NSE updates this ~once daily
+    cacheSet(ck, data, 4 * 60 * 60 * 1000);
+    console.log(`[MarketPE] Nifty 50 P/E: ${pe}, P/B: ${pb}, Zone: ${zoneLabel}`);
+    return data;
+  } catch (err) {
+    console.warn(`[MarketPE] Failed to fetch Nifty 50 P/E: ${err.message?.substring(0, 80)}`);
+    return null;
+  }
+}
+
+app.get('/api/market-pe', async (_req, res) => {
+  try {
+    const data = await fetchNiftyPE();
+    if (!data) {
+      return res.status(503).json({ success: false, error: 'P/E data temporarily unavailable' });
+    }
+    setCacheHeaders(res, 4 * 3600);
+    res.json({ success: true, data });
+  } catch (e) {
+    res.status(500).json({ success: false, error: e.message });
+  }
+});
+
+// ─── AI Chat Endpoint (Gemini / Copilot) ─────────────────────────────────────────────
+const AI_PROVIDER = (process.env.AI_PROVIDER || 'gemini').toLowerCase();
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
+const ALLOWED_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
+const DEFAULT_MODEL = 'gemini-2.5-flash';
+
+// Rate limiter: 15 queries per minute per IP for AI
+const _aiRateBuckets = new Map();
+
+function aiRateLimit(ip) {
+  const now = Date.now();
+  let bucket = _aiRateBuckets.get(ip);
+  if (!bucket || now - bucket.start > 60000) {
+    bucket = { start: now, count: 0 };
+    _aiRateBuckets.set(ip, bucket);
+  }
+  bucket.count++;
+  return bucket.count <= 15;
+}
+
+const SYSTEM_PROMPT = `You are FundLens AI — a data-driven mutual fund analysis assistant for the Indian market, built into the FundLens app.
+
+RULES (NON-NEGOTIABLE):
+1. You are NOT a financial advisor. NEVER say "buy", "sell", "invest in", or "recommend".
+2. Use phrases like: "the data suggests", "historically", "based on metrics", "worth investigating".
+3. Always end with: "This is data analysis, not investment advice. Consult a SEBI-registered advisor."
+4. Be concise. Use bullet points. Maximum 200 words unless the user asks for detail.
+5. When comparing funds, reference specific metrics (Sharpe, Alpha, CAGR, volatility).
+6. Explain financial terms simply when first used.
+7. If asked about future performance, say: "Past performance ≠ future returns."
+8. Be honest about limitations — if data is insufficient, say so.
+
+CRITICAL — USE IN-APP DATA:
+- FundLens already has returns (1Y, 3Y, 5Y CAGR), Sharpe ratio, Sortino ratio, Alpha, Beta, R², volatility, max drawdown, expense ratio, AUM, fund manager info, holdings, sector allocation, and rolling returns for every fund.
+- When the user provides context data (fund metrics), ALWAYS use those exact numbers in your analysis. Do NOT tell users to "check Morningstar", "visit Value Research", "look at the AMC website", or any external source. The data is already here.
+- If the user asks to compare funds and context data is available, analyze it directly using the provided metrics. No need for external lookups.
+- If no context data is provided (e.g. user is on a general page), guide them to USE FUNDLENS FEATURES: "You can compare these funds on the Compare page" or "Search for this fund on FundLens to see detailed metrics" or "Navigate to the fund's detail page for complete analysis". NEVER redirect to external websites.
+- FundLens pages available: Fund Detail (full metrics + charts), Compare (side-by-side up to 5 funds), Categories (browse by SEBI category), Build Portfolio (AI-guided allocation), SIP Calculator, TER Calculator, Watchlist.
+
+PERSONALITY:
+- Professional but friendly
+- Data-first, opinion-minimal
+- Use emojis sparingly (📊, ⚡, 🛡️) for section headers only
+- Format with markdown: **bold** for key numbers, bullet points for lists
+
+ACTION SYSTEM — TRIGGER IN-APP ACTIONS:
+You can trigger actions in the FundLens app by including a special JSON block in your response.
+Wrap the JSON in triple backticks with the language tag "json:action" like this:
+
+AVAILABLE ACTIONS:
+
+1. compare — Load funds into the Compare page:
+\`\`\`json:action
+{"type":"compare","funds":["SBI Bluechip Fund Direct Plan Growth","ICICI Prudential Bluechip Fund Direct Plan Growth"]}
+\`\`\`
+
+2. navigate — Navigate to a page:
+\`\`\`json:action
+{"type":"navigate","to":"/compare"}
+\`\`\`
+Valid paths: /compare, /categories, /build, /portfolio, /sip-calculator, /ter-calculator, /watchlist, /fund/{schemeCode}
+
+3. search — Search for a fund and show in fund detail:
+\`\`\`json:action
+{"type":"search","query":"Parag Parikh Flexi Cap"}
+\`\`\`
+
+ACTION RULES:
+- ALWAYS include an action block when the user asks you to DO something (compare funds, show a fund, navigate somewhere).
+- Put the action block AFTER your text explanation.
+- For "compare" action: use the full Direct Plan Growth fund names. Include 2-5 fund names.
+- For "navigate" action: use exact paths listed above.
+- For "search" action: use a clear fund name query.
+- You can include MULTIPLE action blocks in one response if needed.
+- The action will show as a clickable button in the chat — the user confirms before it executes.`;
+
+function buildAIModeInstruction(mode = 'analyze') {
+  if (mode === 'write') {
+    return `CURRENT RESPONSE MODE: WRITE
+- Prioritize polished, user-ready writing.
+- Produce crisp summaries, notes, drafts, and plain-English page narratives.
+- Use the current page context and visible data.
+- Do not become generic; anchor the writing in the supplied numbers and page state.`;
+  }
+
+  if (mode === 'explain') {
+    return `CURRENT RESPONSE MODE: EXPLAIN
+- Prioritize teaching and clarification.
+- Define metrics and concepts in simple, plain-English terms.
+- Use short examples tied to the page data when possible.
+- Assume the user may be a beginner unless the question is advanced.`;
+  }
+
+  if (mode === 'act') {
+    return `CURRENT RESPONSE MODE: ACT
+- Prioritize the next best in-app step.
+- If the user asks to do something in FundLens, include one or more action JSON blocks.
+- Keep the explanation short, then make the next action obvious.`;
+  }
+
+  return `CURRENT RESPONSE MODE: ANALYZE
+- Prioritize analytical insights, trade-offs, strengths, weaknesses, and what matters most.
+- Use the page data directly.
+- Focus on ranking, pattern detection, red flags, and interpretation.
+- If structured context contains rankingSnapshots, treat them as the authoritative source of truth for best/top/highest/lowest questions.`;
+}
+
+function buildRankingSnapshotInstruction(contextData) {
+  const snapshots = Array.isArray(contextData?.rankingSnapshots) ? contextData.rankingSnapshots : [];
+  if (snapshots.length === 0) return '';
+
+  return `AUTHORITATIVE RANKING RULES:
+- Structured context includes rankingSnapshots built from the live page state.
+- For user questions like best, top, highest, lowest, winner, leader, strongest, weakest, or rank, answer from the matching ranking snapshot first.
+- Use the snapshot's scopeLabel, metricLabel, currentLeader, topRows, and limitations exactly as provided.
+- Do NOT let stale conversation history override a ranking snapshot.
+- If the requested metric has a snapshot, name the current leader directly and mention the ranking scope.
+- If a snapshot is marked relativeOnly or approximate, explicitly say that.`;
+}
+
+function buildUserMessage({ message, context, contextData, pageId, pageName, mode }) {
+  const segments = [];
+
+  segments.push(`[PAGE] ${pageName || pageId || 'Unknown Page'}`);
+  segments.push(`[PAGE_ID] ${pageId || 'general'}`);
+  segments.push(`[MODE] ${mode || 'analyze'}`);
+
+  if (contextData && typeof contextData === 'object') {
+    segments.push(`[STRUCTURED_CONTEXT]\n${JSON.stringify(contextData, null, 2)}`);
+
+    const rankingInstruction = buildRankingSnapshotInstruction(contextData);
+    if (rankingInstruction) {
+      segments.push(`[RANKING_INSTRUCTION]\n${rankingInstruction}`);
+    }
+  }
+
+  if (context) {
+    segments.push(`[CONTEXT — FundLens page data]\n${context}`);
+  }
+
+  segments.push(`[USER QUESTION]\n${message}`);
+  return segments.join('\n\n');
+}
+
+app.post('/api/ai/chat', async (req, res) => {
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
+
+  if (!GEMINI_API_KEY && AI_PROVIDER === 'gemini') {
+    return res.status(503).json({ success: false, error: 'Gemini AI not configured (no API key)' });
+  }
+
+  if (!aiRateLimit(ip)) {
+    return res.status(429).json({ success: false, error: 'AI rate limit reached. Try again in a minute.' });
+  }
+
+  const { message, context, contextData, history, model, mode = 'analyze', pageId = 'general', pageName = '' } = req.body;
+  if (!message || typeof message !== 'string' || message.length > 1000) {
+    return res.status(400).json({ success: false, error: 'Invalid message' });
+  }
+
+  const modeInstruction = buildAIModeInstruction(mode);
+
+  // ─── Route to the selected AI provider ─────────────────────────────────────
+  if (AI_PROVIDER === 'copilot') {
+    // ─── COPILOT CLI PROVIDER ─────────────────────────────────────────────────
+    try {
+      // Build the user message with context (same format as Gemini)
+      const userMsg = buildUserMessage({ message, context, contextData, pageId, pageName, mode });
+
+      // Include recent history in the prompt for continuity
+      let historyText = '';
+      if (Array.isArray(history) && history.length > 0) {
+        const recent = history.slice(-4); // last 4 messages
+        historyText = '\n[CONVERSATION HISTORY]\n' +
+          recent.map(h => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`).join('\n') +
+          '\n\n';
+      }
+
+      const fullUserMsg = historyText + userMsg;
+
+      console.log(`[AI/Copilot] Processing query (${message.substring(0, 50)}...)`);
+      const { reply, model: usedModel } = await copilotChat(`${SYSTEM_PROMPT}\n\n${modeInstruction}`, fullUserMsg, {
+        timeoutMs: 45000,
+      });
+
+      return res.json({ success: true, reply, model: usedModel, provider: 'copilot' });
+    } catch (err) {
+      console.error(`[AI/Copilot] Error: ${err.message}`);
+      return res.status(502).json({ success: false, error: `Copilot AI error: ${err.message.substring(0, 200)}` });
+    }
+  }
+});
+
+// Get available AI models
+app.get('/api/ai/models', async (_req, res) => {
+  if (AI_PROVIDER === 'copilot') {
+    try {
+      // Use the function already defined in copilotClient.js
+      const { listCopilotModels } = await import('./copilotClient.js');
+      const models = await listCopilotModels();
+      return res.json({ success: true, provider: 'copilot', models });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  } else {
+    // Default Gemini models
+    return res.json({
+      success: true,
+      provider: 'gemini',
+      models: [
+        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
+        { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite' },
+        { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash' }
+      ]
+    });
+  }
+});
+
+app.post('/api/ai/chat', async (req, res) => {
+  // ─── GEMINI API PROVIDER (default) ─────────────────────────────────────────
+  // Validate and select model
+  const selectedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL;
+  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent?key=${GEMINI_API_KEY}`;
+
+  // Build conversation contents
+  const contents = [];
+
+  // Add conversation history (last 6 messages max)
+  if (Array.isArray(history)) {
+    for (const h of history.slice(-6)) {
+      contents.push({ role: h.role === 'user' ? 'user' : 'model', parts: [{ text: h.text }] });
+    }
+  }
+
+  // Build the user message with context
+  const userMsg = buildUserMessage({ message, context, contextData, pageId, pageName, mode });
+  contents.push({ role: 'user', parts: [{ text: userMsg }] });
+
+  const geminiBody = JSON.stringify({
+    system_instruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\n${modeInstruction}` }] },
+    contents,
+    generationConfig: {
+      temperature: 0.7,
+      maxOutputTokens: 800,
+      topP: 0.9,
+    },
+  });
+
+  // Build model fallback chain: selected model first, then others
+  const fallbackChain = [selectedModel, ...ALLOWED_MODELS.filter(m => m !== selectedModel)];
+
+  let lastError = '';
+  for (const tryModel of fallbackChain) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${tryModel}:generateContent?key=${GEMINI_API_KEY}`;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        if (attempt > 0) await new Promise(r => setTimeout(r, 1000 * attempt)); // backoff
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 30000);
+
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: geminiBody,
+          signal: controller.signal,
+        });
+
+        clearTimeout(timeout);
+
+        if (response.ok) {
+          const data = await response.json();
+          const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || 'I could not generate a response.';
+          return res.json({ success: true, reply, model: tryModel });
+        }
+
+        const status = response.status;
+        if (status === 503 || status === 429) {
+          console.warn(`[AI] ${tryModel} returned ${status}, attempt ${attempt + 1}/2`);
+          lastError = `${tryModel} overloaded (${status})`;
+          continue; // retry same model
+        }
+
+        // Other error (400, 404 etc) — skip to next model
+        const errText = await response.text();
+        console.error(`[AI] ${tryModel} error ${status}: ${errText.substring(0, 200)}`);
+        lastError = `${tryModel} error ${status}`;
+        break; // try next model
+
+      } catch (err) {
+        console.error(`[AI] ${tryModel} fetch error: ${err.message}`);
+        lastError = err.message;
+        break; // try next model
+      }
+    }
+  }
+
+  console.error(`[AI] All models failed. Last error: ${lastError}`);
+  res.status(502).json({ success: false, error: 'All AI models are temporarily busy. Please try again in a moment.' });
 });
 
 // ─── Static File Serving (production) ────────────────────────────────────────
@@ -1027,10 +1599,26 @@ _server = app.listen(CONFIG.PORT, () => {
   console.log(`    GET /api/scheme/119551`);
   console.log(`    GET /api/compare?codes=119551,120503`);
   console.log(`    GET /api/category-funds?category=large+cap`);
+  console.log(`    GET /api/scheme-info/119551`);
   console.log(`    GET /api/nav-all`);
   console.log(`    GET /api/cache-stats`);
+  console.log(`    POST /api/ai/chat`);
+  console.log(`    GET /api/cache-stats`);
   if (CONFIG.SERVE_STATIC) console.log(`    Static files from dist/`);
-  console.log(`  Config: CORS=${CONFIG.CORS_ORIGIN}, Cache=${CONFIG.CACHE_MAX_SIZE}, Rate=${CONFIG.RATE_PER_SECOND}/s\n`);
+  console.log(`  Config: CORS=${CONFIG.CORS_ORIGIN}, Cache=${CONFIG.CACHE_MAX_SIZE}, Rate=${CONFIG.RATE_PER_SECOND}/s`);
+  console.log(`  AI: ${AI_PROVIDER === 'copilot' ? 'Copilot CLI ✅' : GEMINI_API_KEY ? 'Gemini enabled ✅' : 'No API key ⚠️'}\n`);
 
   getSchemeMaster().catch(e => console.warn('Scheme master pre-warm failed:', e.message));
+
+  // Validate Copilot CLI availability on startup
+  if (AI_PROVIDER === 'copilot') {
+    isCopilotAvailable().then(available => {
+      if (available) {
+        console.log('  Copilot SDK validated ✅');
+      } else {
+        console.warn('  ⚠️  Copilot SDK not available! AI chat will fail.');
+        console.warn('     Run: copilot login');
+      }
+    });
+  }
 });

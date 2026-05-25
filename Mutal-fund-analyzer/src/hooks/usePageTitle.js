@@ -3,7 +3,7 @@
  */
 import { useEffect } from 'react';
 
-const BASE_TITLE = 'FundLens';
+const BASE_TITLE = 'Fundametrix';
 
 /**
  * @param {string} title - Page-specific title

@@ -4,9 +4,13 @@ import { Calculator, IndianRupee } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Cell } from 'recharts';
 import { formatINR } from '../utils/formatUtils';
 import usePageTitle from '../hooks/usePageTitle';
+import AIChat from '../components/ai/LazyAIChat';
+import useAIActions from '../hooks/useAIActions';
+import { buildTERCalculatorContext, SUGGESTIONS } from '../services/pageAI';
 
 export default function TERCalculator() {
   usePageTitle('TER Drag Calculator');
+  const handleAIAction = useAIActions();
 
   const [lumpsum, setLumpsum] = useState(500000);
   const [returnRate, setReturnRate] = useState(12);
@@ -23,6 +27,8 @@ export default function TERCalculator() {
       return { year: `${y}Y`, years: y, direct: Math.round(directVal), regular: Math.round(regularVal), diff: Math.round(directVal - regularVal) };
     });
   }, [lumpsum, returnRate, terDirect, terRegular]);
+
+  const aiContext = buildTERCalculatorContext({ lumpsum, returnRate, terDirect, terRegular, result });
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-8">
@@ -73,7 +79,13 @@ export default function TERCalculator() {
                   <CartesianGrid strokeDasharray="3 3" stroke="rgba(42,42,62,0.5)" vertical={false} />
                   <XAxis dataKey="year" tick={{ fontSize: 11, fill: '#9ca3af' }} tickLine={false} axisLine={{ stroke: '#2a2a3e' }} />
                   <YAxis tick={{ fontSize: 9, fill: '#6b7280' }} tickLine={false} axisLine={false} width={50} tickFormatter={v => v >= 1e7 ? `${(v/1e7).toFixed(1)}Cr` : v >= 1e5 ? `${(v/1e5).toFixed(0)}L` : `${(v/1e3).toFixed(0)}K`} />
-                  <Tooltip contentStyle={{ background: '#16162a', border: '1px solid #2a2a3e', borderRadius: '8px', fontSize: '11px', color: '#e8e8f0' }} formatter={v => [formatINR(v)]} />
+                  <Tooltip
+                    cursor={{ fill: 'rgba(42,42,62,0.3)' }}
+                    contentStyle={{ background: '#16162a', border: '1px solid #2a2a3e', borderRadius: '8px', fontSize: '11px', color: '#e8e8f0' }}
+                    labelStyle={{ color: '#9ca3af' }}
+                    itemStyle={{ color: '#f43f5e' }}
+                    formatter={v => [formatINR(v), 'TER Cost']}
+                  />
                   <Bar dataKey="diff" radius={[4,4,0,0]} maxBarSize={36}>
                     {result.map((_, i) => <Cell key={i} fill="#f43f5e" fillOpacity={0.3 + i * 0.15} />)}
                   </Bar>
@@ -101,6 +113,14 @@ export default function TERCalculator() {
           </div>
         </div>
       </div>
+
+      <AIChat
+        context={aiContext}
+        suggestions={SUGGESTIONS.terCalculator}
+        pageName="TER Calculator"
+        pageId="ter-calculator"
+        onAction={handleAIAction}
+      />
     </div>
   );
 }

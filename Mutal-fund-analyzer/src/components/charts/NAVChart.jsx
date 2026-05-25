@@ -1,4 +1,4 @@
-import { memo, useState, useMemo, useRef, useCallback } from 'react';
+import { memo, useState, useMemo, useRef, useCallback, useId } from 'react';
 import { motion } from 'framer-motion';
 import { parseDate, formatDateShort } from '../../utils/dateUtils';
 
@@ -12,17 +12,28 @@ const PERIODS = [
   { key: 'Max', days: Infinity },
 ];
 
-function NAVChart({ navData, accentColor = '#f59e0b' }) {
+function NAVChart({ navData, marketPE = null }) {
     const [period, setPeriod] = useState('1Y');
-    const [periodTs, setPeriodTs] = useState(Date.now);
+    const [periodTs, setPeriodTs] = useState(() => Date.now());
     const [hover, setHover] = useState(null);
     const svgRef = useRef(null);
+    const gradientId = useId().replace(/:/g, '_');
 
     // Drag-to-select state
     const [isDragging, setIsDragging] = useState(false);
     const [dragStart, setDragStart] = useState(null);
     const [dragEnd, setDragEnd] = useState(null);
     const [selection, setSelection] = useState(null);
+
+    // P/E zone colours
+    const PE_ZONE = {
+        cheap:     { bg: 'bg-emerald-500/15', text: 'text-emerald-400', border: 'border-emerald-500/20' },
+        fair:      { bg: 'bg-amber-500/15',   text: 'text-amber-400',   border: 'border-amber-500/20'   },
+        elevated:  { bg: 'bg-orange-500/15',  text: 'text-orange-400',  border: 'border-orange-500/20'  },
+        expensive: { bg: 'bg-rose-500/15',    text: 'text-rose-400',    border: 'border-rose-500/20'    },
+    };
+    const peStyle = marketPE ? (PE_ZONE[marketPE.zone] || PE_ZONE.fair) : null;
+
 
     // Filter and prepare chartData
     const chartData = useMemo(() => {
@@ -70,17 +81,23 @@ function NAVChart({ navData, accentColor = '#f59e0b' }) {
 
     const isPositiveGlobal = returnPct !== null && returnPct >= 0;
     const lineColor = isPositiveGlobal ? '#22c55e' : '#f43f5e';
-    const gradId = `navGrad_${Math.random().toString(36).substring(7)}`;
+    const gradId = `navGrad_${gradientId}`;
 
-    const xFor = i => PAD.left + (i / Math.max(chartData.length - 1, 1)) * (W - PAD.left - PAD.right);
-    const yFor = p => PAD.top + (1 - (p - minP) / prRange) * (H - PAD.top - PAD.bottom);
+    const xFor = useCallback(
+        (i) => PAD.left + (i / Math.max(chartData.length - 1, 1)) * (W - PAD.left - PAD.right),
+        [chartData.length]
+    );
+    const yFor = useCallback(
+        (value) => PAD.top + (1 - (value - minP) / prRange) * (H - PAD.top - PAD.bottom),
+        [minP, prRange]
+    );
 
-    const pts = useMemo(() => hasData ? navs.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ') : '', [hasData, navs, chartData.length, minP, prRange]);
+    const pts = useMemo(() => hasData ? navs.map((v, i) => `${xFor(i).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ') : '', [hasData, navs, xFor, yFor]);
     const areaPath = useMemo(() => hasData
         ? `M${xFor(0).toFixed(1)},${yFor(navs[0]).toFixed(1)} ` +
         navs.slice(1).map((v, i) => `L${xFor(i + 1).toFixed(1)},${yFor(v).toFixed(1)}`).join(' ') +
         ` L${xFor(navs.length - 1).toFixed(1)},${(H - PAD.bottom).toFixed(1)} L${PAD.left},${(H - PAD.bottom).toFixed(1)} Z`
-        : '', [hasData, navs, chartData.length, minP, prRange]);
+        : '', [hasData, navs, xFor, yFor]);
 
     const labelIdxs = hasData ? [0, Math.floor(chartData.length * 0.25), Math.floor(chartData.length * 0.5), Math.floor(chartData.length * 0.75), chartData.length - 1] : [];
     const fmtTs = ts => formatDateShort(ts);
@@ -171,6 +188,17 @@ function NAVChart({ navData, accentColor = '#f59e0b' }) {
                             {isPositiveGlobal ? '+' : ''}{returnPct.toFixed(2)}%
                         </span>
                     )}
+                    {/* Nifty 50 P/E Badge */}
+                    {marketPE && peStyle && (
+                        <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border text-[0.65rem] font-semibold ${peStyle.bg} ${peStyle.text} ${peStyle.border} cursor-default`}
+                            title={`Nifty 50 as of ${marketPE.asOf} · P/B: ${marketPE.pb ?? '—'} · Div Yield: ${marketPE.dy ?? '—'}%`}
+                        >
+                            <span className="opacity-60">Nifty P/E</span>
+                            <span className="font-bold">{marketPE.pe ?? '—'}</span>
+                            <span className={`ml-0.5 px-1 rounded text-[0.55rem] font-bold ${peStyle.text} opacity-80`}>{marketPE.zoneLabel}</span>
+                        </span>
+                    )}
                 </div>
                 <div className="flex items-center gap-1">
                     {selection && (
@@ -201,6 +229,7 @@ function NAVChart({ navData, accentColor = '#f59e0b' }) {
                     {!isDragging && !selection ? 'drag over the chart to measure specific return periods' : ' '}
                 </div>
             )}
+
 
             {/* Chart */}
             <div className="relative">

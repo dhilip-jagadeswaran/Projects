@@ -19,6 +19,15 @@ describe('useSearchSchemes', () => {
     vi.useRealTimers();
   });
 
+  function expectSearchCalledWithQuery(query) {
+    expect(searchSchemes).toHaveBeenCalledWith(
+      query,
+      expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      })
+    );
+  }
+
   it('starts with empty state', () => {
     const { result } = renderHook(() => useSearchSchemes());
     expect(result.current.query).toBe('');
@@ -57,7 +66,7 @@ describe('useSearchSchemes', () => {
       vi.advanceTimersByTime(200);
     });
 
-    expect(searchSchemes).toHaveBeenCalledWith('SBI');
+    expectSearchCalledWithQuery('SBI');
     expect(result.current.results).toEqual(mockResults);
     expect(result.current.searching).toBe(false);
   });
@@ -79,7 +88,7 @@ describe('useSearchSchemes', () => {
 
     // Only the last query should have been searched
     expect(searchSchemes).toHaveBeenCalledTimes(1);
-    expect(searchSchemes).toHaveBeenCalledWith('SBI B');
+    expectSearchCalledWithQuery('SBI B');
   });
 
   it('clearSearch resets everything', async () => {
