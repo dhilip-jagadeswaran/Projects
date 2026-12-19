@@ -1,0 +1,37 @@
+# Stage 1: Build React PWA
+FROM node:22-alpine AS frontend-build
+WORKDIR /frontend
+COPY frontend/package*.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
+
+# Stage 2: Build Rust Backend
+FROM rust:1-bookworm AS rust-build
+WORKDIR /backend-rs
+COPY backend-rs/Cargo.toml ./Cargo.toml
+# Cache dependencies before copying app source
+RUN mkdir -p src && echo "fn main() {}" > src/main.rs && cargo build --release || true
+COPY backend-rs/src ./src
+RUN touch src/main.rs && cargo build --release
+
+# Stage 3: Minimal Runtime (~35-50 MB total image)
+FROM debian:bookworm-slim AS runtime
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=rust-build /backend-rs/target/release/foodtrack-server /usr/local/bin/foodtrack-server
+COPY --from=frontend-build /frontend/dist ./static_dist
+
+RUN useradd --create-home --shell /bin/bash appuser && \
+    mkdir -p /app/data/uploads /app/secrets && \
+    chown -R appuser:appuser /app
+
+USER appuser
+
+EXPOSE 8000
+
+CMD ["foodtrack-server", "serve"]

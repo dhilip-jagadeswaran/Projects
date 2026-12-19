@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/
+secrets/
+credentials/
+hf-space-bundle/
+backend-rs/target/
+frontend/node_modules/
+frontend/dist/
+*.db
+*.sqlite
