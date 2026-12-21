@@ -68,7 +68,7 @@ export default function Home() {
   const aiContext = buildHomeContext({ totalSchemes, categories: CATEGORIES, presets });
 
   return (
-    <div className="min-h-screen">
+    <div className="min-h-screen overflow-x-hidden">
       {/* Hero Section */}
       <section className="relative overflow-visible">
         {/* Background effects */}

@@ -470,7 +470,7 @@ export default function Compare() {
           className="bg-bg-card border border-border rounded-xl p-5 mb-6"
         >
           {/* Chart Header with Period Selector */}
-          <div className="flex items-center justify-between mb-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
             <h3 className="text-sm font-semibold text-text-secondary">
               Performance Comparison (Base = 100)
             </h3>

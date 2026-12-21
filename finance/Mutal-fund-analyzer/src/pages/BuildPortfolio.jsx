@@ -329,7 +329,7 @@ export default function BuildPortfolio() {
                !name.includes('idcw');
       });
 
-      const codes = directGrowthFunds.map(f => f.schemeCode);
+      const codes = directGrowthFunds.slice(0, 25).map(f => f.schemeCode);
       if (codes.length === 0) return;
 
       const details = await batchCompare(codes);
@@ -373,25 +373,27 @@ export default function BuildPortfolio() {
     setLoadingBlueprintId(blueprint.id);
     setBlueprintError('');
     try {
-      // Fetch top direct-growth candidates for each blueprint sleeve in parallel
-      const sleeveCandidatesList = await Promise.all(
-        blueprint.sleeves.map(async (sleeve) => {
-          const allFunds = await getCategoryFunds(sleeve.query);
-          const directGrowth = allFunds
-            .filter(f => {
-              const name = f.schemeName.toLowerCase();
-              return name.includes('direct') &&
-                     name.includes('growth') &&
-                     !name.includes('bonus') &&
-                     !name.includes('dividend') &&
-                     !name.includes('idcw');
-            })
-            .slice(0, 12);
-          if (directGrowth.length === 0) return [];
-          const details = await batchCompare(directGrowth.map(f => f.schemeCode));
-          return details;
-        })
-      );
+      // Fetch top direct-growth candidates sequentially per sleeve (keeps Render free-tier memory/connections healthy)
+      const sleeveCandidatesList = [];
+      for (const sleeve of blueprint.sleeves) {
+        const allFunds = await getCategoryFunds(sleeve.query);
+        const directGrowth = allFunds
+          .filter(f => {
+            const name = f.schemeName.toLowerCase();
+            return name.includes('direct') &&
+                   name.includes('growth') &&
+                   !name.includes('bonus') &&
+                   !name.includes('dividend') &&
+                   !name.includes('idcw');
+          })
+          .slice(0, 6);
+        if (directGrowth.length === 0) {
+          sleeveCandidatesList.push([]);
+          continue;
+        }
+        const details = await batchCompare(directGrowth.map(f => f.schemeCode));
+        sleeveCandidatesList.push(details);
+      }
 
       const { funds, weights: bpWeights } = pickDiversifiedBlueprintFunds(blueprint, sleeveCandidatesList);
       if (funds.length === 0) {

@@ -179,8 +179,18 @@ export async function getSchemeNAV(schemeCode) {
 
 export async function batchCompare(codes) {
   if (!codes?.length) return [];
-  const json = await apiFetch(`/compare?codes=${codes.join(',')}`);
-  return (json.data || []).map(item => ({
+  const CHUNK_SIZE = 20;
+  const allItems = [];
+
+  for (let i = 0; i < codes.length; i += CHUNK_SIZE) {
+    const chunk = codes.slice(i, i + CHUNK_SIZE);
+    const json = await apiFetch(`/compare?codes=${chunk.join(',')}`);
+    if (Array.isArray(json.data)) {
+      allItems.push(...json.data);
+    }
+  }
+
+  return allItems.map(item => ({
     schemeCode: item.meta?.scheme_code || 0,
     schemeName: item.meta?.scheme_name || '',
     meta: item.meta || {},
