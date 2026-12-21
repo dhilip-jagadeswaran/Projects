@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { useAssistant } from '../../context/AssistantContext';
 
 const AIChat = lazy(() => import('./AIChat'));
 
@@ -13,14 +14,16 @@ function scheduleIdleLoad(callback) {
 }
 
 export default function LazyAIChat(props) {
-  const [enabled, setEnabled] = useState(false);
+  const { enabled } = useAssistant();
+  const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const cancel = scheduleIdleLoad(() => setEnabled(true));
+    if (!enabled) return undefined;
+    const cancel = scheduleIdleLoad(() => setReady(true));
     return cancel;
-  }, []);
+  }, [enabled]);
 
-  if (!enabled) {
+  if (!enabled || !ready) {
     return null;
   }
 

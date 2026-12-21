@@ -2,6 +2,12 @@ import { useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { searchSchemes } from '../services/mfService';
 
+const ROUTE_ALIASES = {
+  '/build': '/build-portfolio',
+  '/sip-calculator': '/tools/sip',
+  '/ter-calculator': '/tools/ter',
+};
+
 /**
  * Shared hook that provides a base AI action handler for navigate/search actions.
  * Pages can extend this with page-specific action handling.
@@ -22,7 +28,8 @@ export default function useAIActions(pageHandler) {
 
     // Base actions available on every page
     if (action.type === 'navigate' && action.to) {
-      navigate(action.to);
+      const target = ROUTE_ALIASES[action.to] || action.to;
+      navigate(target);
     } else if (action.type === 'search' && action.query) {
       try {
         const results = await searchSchemes(action.query);

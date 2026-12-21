@@ -1,0 +1,41 @@
+schema: spec-driven
+
+context: |
+  FundLens is a React 19 + Vite 7 + Tailwind CSS v4 + Express 5 mutual fund analyzer for Indian mutual funds.
+  Design system: always-dark tokens in src/index.css (bg-bg-primary, bg-bg-card, bg-bg-surface, border-border, accent-amber, accent-teal). Keep component classes inside @layer components and :focus-visible inside @layer base scoped away from text inputs.
+  Routes: /, /fund/:code, /compare, /categories, /categories/:categoryId/:subCategoryId, /portfolio, /build-portfolio, /watchlist, /guide, /tools/sip, /tools/ter, /assistant, /login. AI navigation actions alias /build, /sip-calculator, and /ter-calculator safely via useAIActions.js.
+  AI architecture: global ON/OFF toggle (default OFF), multi-provider registry (gemini, openai, anthropic, groq, openrouter, copilot) in server/aiProviders.js, shared prompts in server/aiPrompts.js, and token-authenticated loopback Local Copilot CLI Bridge (server/copilotBridge.js, npm run bridge) for Render/cloud deployments.
+  Security constraints: never log or return server API keys; never allow arbitrary user-supplied cloud API base URLs (SSRF prevention); local Copilot CLI bridge must bind strictly to 127.0.0.1 and require a timing-safe shared token.
+  Non-advice guardrail: AI outputs and portfolio builders must state they are data analysis/education, not SEBI investment advice.
+  Tests: Vitest (frontend) and node:test (server/assistant.spec.test.js via npm run test:spec). Known unrelated test failure: src/data/categories.test.js expects 6 top-level categories while CATEGORIES has 7.
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

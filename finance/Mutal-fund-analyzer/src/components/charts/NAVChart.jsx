@@ -12,6 +12,18 @@ const PERIODS = [
   { key: 'Max', days: Infinity },
 ];
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+function calcCagr(startNav, endNav, startTs, endTs) {
+    if (!(startNav > 0) || !(endNav > 0) || !(endTs > startTs)) return null;
+    const days = (endTs - startTs) / MS_PER_DAY;
+    // Standard MF convention: show CAGR for ~1Y+ periods (360d tolerates weekend/holiday cutoffs)
+    if (days < 360) return null;
+    const years = days / 365.25;
+    const value = (Math.pow(endNav / startNav, 1 / years) - 1) * 100;
+    return Number.isFinite(value) ? { value, years } : null;
+}
+
 function NAVChart({ navData, marketPE = null }) {
     const [period, setPeriod] = useState('1Y');
     const [periodTs, setPeriodTs] = useState(() => Date.now());
@@ -77,6 +89,13 @@ function NAVChart({ navData, marketPE = null }) {
         const start = chartData[0].nav;
         const end = chartData[chartData.length - 1].nav;
         return ((end - start) / start * 100);
+    }, [chartData, hasData]);
+
+    const cagr = useMemo(() => {
+        if (!hasData) return null;
+        const first = chartData[0];
+        const last = chartData[chartData.length - 1];
+        return calcCagr(first.nav, last.nav, first.ts, last.ts);
     }, [chartData, hasData]);
 
     const isPositiveGlobal = returnPct !== null && returnPct >= 0;
@@ -171,21 +190,39 @@ function NAVChart({ navData, marketPE = null }) {
     const selReturn = hasSelection
         ? ((navs[activeEnd] - navs[activeStart]) / navs[activeStart]) * 100
         : null;
+    const selCagr = hasSelection
+        ? calcCagr(navs[activeStart], navs[activeEnd], chartData[activeStart].ts, chartData[activeEnd].ts)
+        : null;
     const selColor = selReturn !== null ? (selReturn >= 0 ? '#22c55e' : '#ef4444') : '#f59e0b';
     
     const selMidX = hasSelection ? (xFor(activeStart) + xFor(activeEnd)) / 2 : 0;
-    const badgeW = 150, badgeH = 46;
+    const badgeW = 176, badgeH = selCagr ? 62 : 46;
     const badgeX = Math.min(Math.max(selMidX - badgeW / 2, PAD.left), W - PAD.right - badgeW);
 
     return (
         <div className="bg-bg-card border border-border rounded-xl p-5">
             {/* Header */}
             <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm text-text-secondary font-medium">NAV History</span>
                     {returnPct !== null && (
-                        <span className={`metric-pill ${isPositiveGlobal ? 'bg-metric-excellent/10 text-metric-excellent' : 'bg-metric-bad/10 text-metric-bad'}`}>
+                        <span
+                            className={`metric-pill ${isPositiveGlobal ? 'bg-metric-excellent/10 text-metric-excellent' : 'bg-metric-bad/10 text-metric-bad'}`}
+                            title={`Absolute return over ${period}`}
+                        >
                             {isPositiveGlobal ? '+' : ''}{returnPct.toFixed(2)}%
+                        </span>
+                    )}
+                    {cagr !== null && (
+                        <span
+                            className={`metric-pill border ${
+                                cagr.value >= 0
+                                    ? 'bg-accent-teal/10 text-accent-teal border-accent-teal/25'
+                                    : 'bg-metric-bad/10 text-metric-bad border-metric-bad/25'
+                            }`}
+                            title={`Compound Annual Growth Rate over ${cagr.years.toFixed(2)} years`}
+                        >
+                            {cagr.value >= 0 ? '+' : ''}{cagr.value.toFixed(2)}% CAGR
                         </span>
                     )}
                     {/* Nifty 50 P/E Badge */}
@@ -204,7 +241,7 @@ function NAVChart({ navData, marketPE = null }) {
                     {selection && (
                         <button
                             onClick={() => setSelection(null)}
-                            className="px-2 py-1 rounded-md text-xs font-semibold text-text-muted hover:text-accent-red hover:bg-accent-red/10 transition-all mr-1"
+                            className="px-2 py-1 rounded-md text-xs font-semibold text-text-muted hover:text-accent-rose hover:bg-accent-rose/10 transition-all mr-1"
                             title="Clear selection"
                         >✕ Clear</button>
                     )}
@@ -313,6 +350,11 @@ function NAVChart({ navData, marketPE = null }) {
                                     <text x={badgeW - 10} y="32" fontSize="9" fill="#9ca3af" textAnchor="end">
                                         ₹{navs[activeStart].toFixed(1)}→₹{navs[activeEnd].toFixed(1)}
                                     </text>
+                                    {selCagr !== null && (
+                                        <text x="10" y="51" fontSize="10" fontWeight="600" fill={selCagr.value >= 0 ? '#14b8a6' : '#f43f5e'}>
+                                            CAGR: {selCagr.value >= 0 ? '+' : ''}{selCagr.value.toFixed(2)}% p.a. ({selCagr.years.toFixed(1)}Y)
+                                        </text>
+                                    )}
                                 </g>
                             </>
                         )}
@@ -324,9 +366,11 @@ function NAVChart({ navData, marketPE = null }) {
                                 <circle cx={hover.x} cy={hover.y} r="5" fill="#f59e0b" stroke="#0a0a10" strokeWidth="2" />
                                 
                                 {(() => {
-                                    const tipW = 120, tipH = 48;
+                                    const firstPt = chartData[0];
+                                    const hoverCagr = calcCagr(firstPt.nav, hover.val, firstPt.ts, hover.point.ts);
+                                    const tipW = 158, tipH = hoverCagr ? 64 : 48;
                                     const tipX = hover.x > W * 0.65 ? hover.x - tipW - 12 : hover.x + 12;
-                                    const tipY = Math.max(PAD.top, hover.y - tipH / 2);
+                                    const tipY = Math.max(PAD.top, Math.min(hover.y - tipH / 2, H - PAD.bottom - tipH));
                                     
                                     const periodStartNav = navs[0];
                                     const pctFromStart = ((hover.val - periodStartNav) / periodStartNav) * 100;
@@ -338,9 +382,14 @@ function NAVChart({ navData, marketPE = null }) {
                                             <rect rx="8" width={tipW} height={tipH} fill="#16162a" stroke={isUp ? 'rgba(34,197,94,0.4)' : 'rgba(244,63,94,0.4)'} strokeWidth="1" style={{ filter: 'drop-shadow(0 8px 16px rgba(0,0,0,0.5))' }} />
                                             <text x="12" y="16" fontSize="10" fill="#9ca3af">{formatDateShort(hover.point.date)}</text>
                                             <text x="12" y="34" fontSize="14" fontWeight="bold" fill="#e8e8f0">₹{hover.val.toFixed(2)}</text>
-                                            <text x={tipW - 12} y="34" fontSize="12" fontWeight="bold" fill={valColor} textAnchor="end">
+                                            <text x={tipW - 12} y="34" fontSize="11.5" fontWeight="bold" fill={valColor} textAnchor="end">
                                                 {isUp ? '▲' : '▼'} {Math.abs(pctFromStart).toFixed(2)}%
                                             </text>
+                                            {hoverCagr && (
+                                                <text x="12" y="52" fontSize="10" fontWeight="600" fill={hoverCagr.value >= 0 ? '#14b8a6' : '#f43f5e'}>
+                                                    CAGR: {hoverCagr.value >= 0 ? '+' : ''}{hoverCagr.value.toFixed(2)}% p.a.
+                                                </text>
+                                            )}
                                         </g>
                                     );
                                 })()}

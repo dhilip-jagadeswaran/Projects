@@ -847,30 +847,89 @@ export function buildLoginContext(features = []) {
   });
 }
 
-export function buildPortfolioBuilderPageContext({ wizardContext, plannedFunds = [], aiPlan = null, activeSubCategory = null, subCategoryFunds = [] }) {
+export function buildPortfolioBuilderPageContext({
+  wizardContext,
+  plannedFunds = [],
+  weights = {},
+  weightedMetrics = null,
+  diversification = null,
+  monthlySIP = 10000,
+  stepUpPct = 0,
+  horizonYears = 10,
+  inflationPct = 6,
+  adjustInflation = false,
+  sortBy = '5Y',
+  aiPlan = null,
+  activeSubCategory = null,
+  subCategoryFunds = [],
+}) {
   const rankingSnapshot = buildPortfolioBuilderRankingSnapshot({ activeSubCategory, subCategoryFunds });
+  const weightedSummary = weightedMetrics
+    ? {
+        return5Y: weightedMetrics.return5Y?.value != null ? `${weightedMetrics.return5Y.value.toFixed(1)}%` : 'N/A',
+        return3Y: weightedMetrics.return3Y?.value != null ? `${weightedMetrics.return3Y.value.toFixed(1)}%` : 'N/A',
+        sharpe: weightedMetrics.sharpe?.value != null ? weightedMetrics.sharpe.value.toFixed(2) : 'N/A',
+        sortino: weightedMetrics.sortino?.value != null ? weightedMetrics.sortino.value.toFixed(2) : 'N/A',
+        calmar: weightedMetrics.calmar?.value != null ? weightedMetrics.calmar.value.toFixed(2) : 'N/A',
+        maxDrawdown: weightedMetrics.maxDrawdown?.value != null ? `-${weightedMetrics.maxDrawdown.value.toFixed(1)}%` : 'N/A',
+        volatility: weightedMetrics.volatility?.value != null ? `${weightedMetrics.volatility.value.toFixed(1)}%` : 'N/A',
+        positiveMonthsPct: weightedMetrics.positiveMonthsPct?.value != null ? `${weightedMetrics.positiveMonthsPct.value.toFixed(0)}%` : 'N/A',
+      }
+    : null;
+
   return createPageAIContext({
     pageId: 'portfolio-builder',
     pageTitle: 'Build Portfolio',
     route: '/build-portfolio',
-    summary: 'This page helps the user explore mutual fund categories, pick candidate funds, and build an illustrative portfolio plan with AI assistance.',
+    summary: 'Interactive DIY Portfolio Lab with tabbed SEBI categories, 7-metric Direct Growth fund ranking, custom allocation weights, weighted scorecard, step-up SIP + CPI inflation + LTCG tax-harvesting projector, and crash stress-test simulator.',
     quickFacts: [
-      `Selected candidate funds: ${plannedFunds.length}`,
+      `Selected candidate funds: ${plannedFunds.length}/5`,
+      `SIP plan: ₹${Number(monthlySIP).toLocaleString('en-IN')}/mo · ${stepUpPct}% annual step-up · ${horizonYears}Y horizon · ${inflationPct}% CPI (${adjustInflation ? 'real' : 'nominal'} view)`,
+      `Explorer rank metric: ${sortBy}`,
       `AI plan already generated: ${aiPlan ? 'yes' : 'no'}`,
       `Active explored sub-category: ${activeSubCategory?.name || 'none'}`,
+      weightedSummary ? `Weighted 5Y: ${weightedSummary.return5Y}, Sharpe: ${weightedSummary.sharpe}, MaxDD: ${weightedSummary.maxDrawdown}` : 'Weighted metrics: add funds to compute',
     ],
-    visibleSections: ['Category accordions', 'Top fund explorer', 'Sticky planned-funds bar', 'AI portfolio builder wizard'],
-    availableActions: ['Explore top funds by category', 'Add fund to plan', 'Compare selected funds', 'Generate an illustrative plan'],
-    writingTasks: ['Write an illustrative allocation summary', 'Write goal-based portfolio notes', 'Write diversification guidance'],
+    visibleSections: [
+      'Goal quick-start cards',
+      'Tabbed SEBI category grid (2-column cards)',
+      'Full-width Top 5 Direct Growth explorer (7-metric sort)',
+      'Sticky Your Plan & SIP estimator sidebar',
+      'Portfolio Analytics Lab (Scorecard & Weights, Step-Up/Inflation/Tax, Crash Stress Test)',
+      'AI portfolio builder wizard',
+    ],
+    availableActions: [
+      'Apply goal template',
+      'Filter by experience level or keyword',
+      'Explore & rank top 5 Direct Growth funds',
+      'Add/remove fund and adjust custom weight %',
+      'Simulate step-up SIP, inflation, and LTCG harvesting',
+      'Stress-test crash drawdowns',
+      'Compare selected funds',
+      'Generate an illustrative AI portfolio plan',
+    ],
+    writingTasks: [
+      'Write an illustrative allocation summary using the user weights',
+      'Explain diversification warnings and crash recovery risk',
+      'Write goal-based step-up SIP notes',
+    ],
     dataPoints: {
-      selectedFunds: truncateList(plannedFunds.map((fund) => fund.meta?.scheme_name), 8),
+      selectedFunds: truncateList(plannedFunds.map((fund) => {
+        const code = String(fund.meta?.scheme_code || '');
+        const pct = weights[code] != null ? `${Math.round(weights[code])}%` : 'equal';
+        return `${fund.meta?.scheme_name} (${pct})`;
+      }), 5),
+      weightedMetrics: weightedSummary,
+      diversificationWarnings: truncateList((diversification?.warnings || []).map(w => w.message), 6),
+      assetClasses: (diversification?.assetClasses || []).map(a => `${a.id}: ${a.pct.toFixed(0)}%`),
       aiPlanRiskLevel: aiPlan?.riskLevel || 'N/A',
       aiPlanDiversificationScore: aiPlan?.diversificationScore || 'N/A',
-      exploredFunds: truncateList(subCategoryFunds.map((fund) => fund.meta?.scheme_name), 8),
+      exploredFunds: truncateList(subCategoryFunds.map((fund) => fund.meta?.scheme_name), 5),
     },
     rankingSnapshots: rankingSnapshot ? [rankingSnapshot] : [],
     contextRules: [
       'Use the active top-funds explorer ranking when the user asks which fund currently leads this builder view.',
+      'Reference the user custom weights, weightedMetrics, and diversificationWarnings directly when analyzing their shortlisted plan.',
       'Do not generalize the builder ranking to all categories or all funds unless the scope says so.',
     ],
     guidance: `If the user asks for the best or top fund on the active explorer, answer from the builder ranking snapshot and mention that the scope is the currently explored direct-growth shortlist.\n\nPortfolio builder guidance:\n${wizardContext}`,

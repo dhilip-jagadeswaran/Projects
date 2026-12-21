@@ -185,7 +185,7 @@ export default function Portfolio() {
   };
 
   return (
-    <div className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 py-8">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8">
       {/* Header & Actions */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
         <div>
@@ -235,18 +235,18 @@ export default function Portfolio() {
       {/* Summary Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
         <div className="bg-bg-surface border border-border rounded-xl p-6">
-          <p className="text-sm text-text-muted font-medium mb-1 uppercase tracking-wider text-xs">Total Invested</p>
+          <p className="text-xs text-text-muted font-semibold mb-1.5 uppercase tracking-wider">Total Invested</p>
           <p className="text-2xl font-bold text-text-highlight">₹{summary.totalInvested.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
         </div>
         
         <div className="bg-bg-surface border border-border rounded-xl p-6 relative overflow-hidden">
-          <div className="absolute top-0 right-0 p-4 opacity-5 bg-gradient-to-br from-transparent to-accent-amber w-full h-full pointer-events-none" />
-          <p className="text-sm text-text-muted font-medium mb-1 uppercase tracking-wider text-xs">Current Value</p>
+          <div className="absolute inset-0 opacity-5 bg-gradient-to-br from-transparent to-accent-amber pointer-events-none" />
+          <p className="text-xs text-text-muted font-semibold mb-1.5 uppercase tracking-wider relative z-10">Current Value</p>
           <p className="text-2xl font-bold text-text-highlight relative z-10">₹{summary.totalCurrent.toLocaleString('en-IN', { maximumFractionDigits: 0 })}</p>
         </div>
 
         <div className="bg-bg-surface border border-border rounded-xl p-6">
-          <p className="text-sm text-text-muted font-medium mb-1 uppercase tracking-wider text-xs">Total Returns</p>
+          <p className="text-xs text-text-muted font-semibold mb-1.5 uppercase tracking-wider">Total Returns</p>
           <div className="flex items-end gap-3">
              <p className={`text-2xl font-bold ${summary.pnl >= 0 ? 'text-metric-good' : 'text-metric-bad'}`}>
                {summary.pnl >= 0 ? '+' : ''}₹{summary.pnl.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
@@ -347,7 +347,7 @@ export default function Portfolio() {
                         )}
                       </td>
                       <td className="py-4 px-6 text-right">
-                        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <div className="flex items-center justify-end gap-1 opacity-100 sm:opacity-60 sm:group-hover:opacity-100 sm:focus-within:opacity-100 transition-opacity">
                           <button 
                             onClick={() => handleEdit(h)}
                             className="p-1.5 text-text-muted hover:text-accent-amber hover:bg-accent-amber/10 rounded transition-colors"

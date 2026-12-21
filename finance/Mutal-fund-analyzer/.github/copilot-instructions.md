@@ -1,48 +1,39 @@
 # Copilot Instructions for FundLens
 
+See [AGENTS.md](../AGENTS.md) for the complete cross-agent handoff guide, architecture map, OpenSpec workflow, and current project state.
+
 ## Build, test, and lint commands
 
-Run from repository root:
+Run from `finance/Mutal-fund-analyzer/`:
 
 ```bash
 npm install
-npm run dev          # Vite app (default port 5173)
+npm run dev          # Vite app (default port 5173; start.sh uses 5174)
 npm run proxy        # Express proxy/API server (port 3002)
-npm run build
+npm run bridge       # Local Copilot CLI Bridge (127.0.0.1:3010 for Render/cloud UIs)
+npm run test:spec    # Backend, bridge security & live proxy spec tests (node:test)
+npm test             # Vitest frontend tests
 npm run lint
-npm test
+npm run build
+openspec validate --all --strict
 ```
 
 Single-test workflows (Vitest):
 
 ```bash
-npm test -- src/hooks/useSearchSchemes.test.js
-npm test -- src/hooks/useSearchSchemes.test.js -t "clearSearch"
+npx vitest run src/hooks/useSearchSchemes.test.js
+npx vitest run src/utils/portfolioBuilderEngine.test.js
+npx vitest run src/services/aiService.test.js src/context/AssistantContext.test.jsx
 ```
 
-Notes:
-- The frontend expects the proxy at `/api`; run `npm run proxy` alongside `npm run dev`.
-- `start.sh` is an alternative local runner that starts both servers and uses Vite port `5174`.
-- AI provider can be switched: `./start.sh` (Gemini, default) or `./start.sh copilot` (GitHub Copilot SDK).
-- The Copilot provider uses `@github/copilot-sdk` via `server/copilotClient.js`. Requires `copilot login` first.
+## Key Architecture & Conventions
 
-## High-level architecture
-
-- **Two-process app:** React SPA (`src/`, Vite) + Express proxy (`server/proxy.js`). The browser should call only `/api/*`; upstream market-data calls and heavy calculations are handled in the proxy.
-- **Data path:** UI components/pages call `src/services/mfService.js` → proxy endpoints (`/api/search`, `/api/scheme/:code`, `/api/compare`, `/api/category-funds`, `/api/nav-all`, `/api/scheme-info/:code`) → mfapi/AMFI/Groww sources.
-- **Server-side analytics:** core fund metrics are computed on the server (`computeMetrics`, benchmark metrics like alpha/beta/R², and optional Groww enrichment). Frontend pages consume returned `metrics` instead of recomputing.
-- **Resilience layer in proxy:** LRU cache + stale reads, request coalescing, inbound per-IP throttling, outbound rate limiting, circuit breaker, and cache snapshot persistence (`server/.cache-snapshot.json`).
-- **Routing/auth shell:** `src/main.jsx` wires `GoogleOAuthProvider` + `AuthProvider`; `src/App.jsx` gates most routes behind `ProtectedRoute`, with `/login` as the public route.
-- **AI feature wiring:** `src/services/aiService.js` calls `/api/ai/chat`; proxy enforces model allowlist, per-IP AI rate limit, and a strict system prompt style.
-
-## Key repository conventions
-
-- **Use service modules for HTTP calls:** keep network access in `src/services/*` (especially `mfService.js` and `aiService.js`). Do not scatter raw `fetch('/api/...')` in page/components unless following existing service abstraction.
-- **API response envelope:** proxy endpoints typically return `{ success, data, error? }`; `fetchJSON` in `mfService.js` unwraps `data` and throws on failures. Keep new endpoints compatible with this shape.
-- **Search behavior is centralized:** use `useSearchSchemes` for typeahead UX (debounce + min chars + stale-request guard) instead of duplicating search logic in pages.
-- **Scheme code normalization:** treat `schemeCode` comparisons as string-safe (`String(...)`) because values can arrive as either number or string across sources.
-- **Category flow contract:** route params (`:categoryId/:subCategoryId`) must resolve against `src/data/categories.js`; category fund fetching uses sub-category display names.
-- **Batch limits matter:** server `/api/compare` enforces max 25 scheme codes/request; client batching (e.g., `CategoryFunds`) is structured around this limit.
-- **Local persistence keys are fixed:** auth/session and watchlist use `fundlens_user` and `fundlens_watchlist` in localStorage.
-- **Theme tokens over ad-hoc colors:** UI styling relies on Tailwind v4 tokens defined in `src/index.css` (`bg-*`, `text-*`, `metric-*`, category colors); prefer these semantic classes.
-
+- **Two-process app (+ optional bridge):** React SPA (`src/`, Vite) + Express proxy (`server/proxy.js`, port `3002`) + optional `server/copilotBridge.js` (`127.0.0.1:3010`) so Render/cloud deployments can chat directly with a user's local GitHub Copilot CLI via `x-bridge-token` + Chrome Private Network Access preflight headers.
+- **OpenSpec specs:** Canonical specs live in `openspec/specs/{ai-assistant,portfolio-builder,ui-ux}/spec.md`. Config and constraints live in `openspec/config.yaml`.
+- **Multi-provider AI:** Global ON/OFF toggle (`AssistantContext.jsx`, default OFF) with redirect to `/assistant` when disconnected. Supports `gemini`, `openai`, `anthropic`, `groq`, `openrouter`, and `copilot` via `server/aiProviders.js` + shared prompts/ranking rules in `server/aiPrompts.js`. Never expose raw server keys or allow arbitrary base URLs.
+- **Portfolio Builder Pro:** `src/pages/BuildPortfolio.jsx` (tabbed category grid + full-width Top 5 panel + sticky plan sidebar), `src/components/portfolio/PortfolioAnalyticsPanel.jsx` (weighted scorecard, custom weights, step-up SIP + CPI + LTCG tax harvesting, crash stress test), and pure engine `src/utils/portfolioBuilderEngine.js`.
+- **Theme & CSS layering:** Always use dark design tokens in `src/index.css` (`bg-bg-primary`, `bg-bg-card`, `bg-bg-surface`, `border-border`, `accent-amber`, `accent-teal`). Keep component rules inside `@layer components` and `:focus-visible` inside `@layer base` scoped away from text inputs.
+- **Use service modules for HTTP calls:** keep network access in `src/services/*` (`mfService.js`, `aiService.js`), typeahead search in `useSearchSchemes`, and string-safe `schemeCode` comparisons (`String(...)`).
+- **Fixed `localStorage` keys:** `fundlens_user`, `fundlens_watchlist`, `fundlens_assistant_settings`, `fundlens_planned_portfolio`.
+- **Batch limits:** `/api/compare` enforces max 25 scheme codes/request.
+- **Known pre-existing failure:** `src/data/categories.test.js` expects 6 top-level categories while `CATEGORIES` has 7.

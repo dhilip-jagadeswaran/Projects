@@ -190,7 +190,7 @@ export default function CategoryFunds() {
   }
 
   return (
-    <div className="max-w-7xl xl:max-w-[1400px] mx-auto px-4 py-6">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
       {/* Breadcrumb */}
       <div className="flex items-center gap-2 text-xs text-text-muted mb-4">
         <Link to="/categories" className="hover:text-accent-amber transition-colors">Categories</Link>
@@ -385,7 +385,7 @@ export default function CategoryFunds() {
           <select
             value={selectedAmc}
             onChange={e => setSelectedAmc(e.target.value)}
-            className="search-input flex-1 bg-bg-card cursor-pointer border-r-8 border-transparent"
+            className="flex-1 bg-bg-card border border-border rounded-xl px-3.5 py-2.5 text-sm text-text-primary outline-none focus:border-accent-amber transition-colors cursor-pointer"
             aria-label="Filter by AMC"
           >
             <option value="all">All AMCs</option>

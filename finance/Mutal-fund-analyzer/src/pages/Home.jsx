@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Search, ArrowRight, Sparkles } from 'lucide-react';
+import { Search, ArrowRight, Sparkles, X } from 'lucide-react';
 import { getAllSchemes } from '../services/mfService';
 import { CATEGORIES } from '../data/categories';
 import useSearchSchemes from '../hooks/useSearchSchemes';
@@ -115,7 +115,7 @@ export default function Home() {
                 value={query}
                 onChange={e => setQuery(e.target.value)}
                 onKeyDown={handleKeyDown}
-                className="w-full bg-bg-card border border-border rounded-2xl pl-12 pr-4 py-4 text-base text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-amber focus:ring-2 focus:ring-accent-amber/10 transition-all"
+                className="w-full bg-bg-card border border-border rounded-2xl pl-12 pr-12 py-4 text-base text-text-primary placeholder:text-text-muted focus:outline-none focus:border-accent-amber focus:ring-2 focus:ring-accent-amber/10 transition-all"
                 autoFocus
                 id="home-search-input"
                 role="combobox"
@@ -124,6 +124,16 @@ export default function Home() {
                 aria-label="Search mutual funds"
                 aria-autocomplete="list"
               />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => { clearSearch(); document.getElementById('home-search-input')?.focus(); }}
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-text-muted hover:text-text-primary hover:bg-bg-surface transition-colors"
+                  aria-label="Clear search"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
             </div>
 
             {/* Search Results Dropdown */}

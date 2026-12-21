@@ -340,7 +340,7 @@ export default function Compare() {
               value={searchQuery}
               onChange={e => setSearchQuery(e.target.value)}
               onKeyDown={handleKeyDown}
-              className="search-input"
+              className="search-input pr-10"
               id="compare-search-input"
               role="combobox"
               aria-expanded={showDropdown}
@@ -348,6 +348,16 @@ export default function Compare() {
               aria-label="Search funds to compare"
               aria-autocomplete="list"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => { clearSearch(); document.getElementById('compare-search-input')?.focus(); }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-text-muted hover:text-text-primary hover:bg-bg-surface transition-colors"
+                aria-label="Clear search"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           {showDropdown && (
@@ -392,7 +402,8 @@ export default function Compare() {
               <div className="absolute top-0 left-0 w-1.5 h-full" style={{ background: f.color }} />
               <button 
                 onClick={() => removeFund(f.code)} 
-                className="absolute top-3 right-3 text-text-muted hover:text-accent-rose opacity-0 group-hover:opacity-100 transition-opacity"
+                className="absolute top-3 right-3 text-text-muted hover:text-accent-rose opacity-70 hover:opacity-100 focus:opacity-100 transition-opacity"
+                aria-label={`Remove ${f.meta?.scheme_name || f.code}`}
               >
                 <X className="w-4 h-4" />
               </button>

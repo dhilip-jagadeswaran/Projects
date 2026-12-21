@@ -17,6 +17,7 @@ const TERCalculator = lazy(() => import('./pages/TERCalculator'));
 const Login = lazy(() => import('./pages/Login'));
 const Portfolio = lazy(() => import('./pages/Portfolio'));
 const BuildPortfolio = lazy(() => import('./pages/BuildPortfolio'));
+const AssistantSetup = lazy(() => import('./pages/AssistantSetup'));
 
 function PageFallback() {
   return (
@@ -65,6 +66,7 @@ function App() {
                         <Route path="/guide" element={<Guide />} />
                         <Route path="/tools/sip" element={<SIPCalculator />} />
                         <Route path="/tools/ter" element={<TERCalculator />} />
+                        <Route path="/assistant" element={<AssistantSetup />} />
                         <Route path="*" element={<Navigate to="/" replace />} />
                       </Routes>
                     </main>

@@ -13,7 +13,18 @@ import { readFileSync, writeFileSync, existsSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { execFileSync } from 'child_process';
-import { copilotChat, isCopilotAvailable, stopCopilot } from './copilotClient.js';
+import { isCopilotAvailable, stopCopilot } from './copilotClient.js';
+import {
+  dispatchAIChat,
+  getProviderConfig,
+  getProviderStatusList,
+  testProviderConnection,
+} from './aiProviders.js';
+import {
+  SYSTEM_PROMPT,
+  buildAIModeInstruction,
+  buildUserMessage,
+} from './aiPrompts.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -39,6 +50,7 @@ const app = express();
 app.use(cors({
   origin: CONFIG.CORS_ORIGIN === '*' ? true : CONFIG.CORS_ORIGIN.split(','),
   methods: ['GET', 'POST'],
+  allowedHeaders: ['Content-Type', 'x-ai-api-key'],
   maxAge: 86400,
 }));
 app.use(compression());
@@ -1270,11 +1282,9 @@ app.get('/api/market-pe', async (_req, res) => {
   }
 });
 
-// ─── AI Chat Endpoint (Gemini / Copilot) ─────────────────────────────────────────────
+// ─── AI Chat Endpoint (Multi-provider: Gemini, OpenAI, Claude, Groq, OpenRouter, Copilot) ─
 const AI_PROVIDER = (process.env.AI_PROVIDER || 'gemini').toLowerCase();
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || '';
-const ALLOWED_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash'];
-const DEFAULT_MODEL = 'gemini-2.5-flash';
 
 // Rate limiter: 15 queries per minute per IP for AI
 const _aiRateBuckets = new Map();
@@ -1290,286 +1300,115 @@ function aiRateLimit(ip) {
   return bucket.count <= 15;
 }
 
-const SYSTEM_PROMPT = `You are FundLens AI — a data-driven mutual fund analysis assistant for the Indian market, built into the FundLens app.
-
-RULES (NON-NEGOTIABLE):
-1. You are NOT a financial advisor. NEVER say "buy", "sell", "invest in", or "recommend".
-2. Use phrases like: "the data suggests", "historically", "based on metrics", "worth investigating".
-3. Always end with: "This is data analysis, not investment advice. Consult a SEBI-registered advisor."
-4. Be concise. Use bullet points. Maximum 200 words unless the user asks for detail.
-5. When comparing funds, reference specific metrics (Sharpe, Alpha, CAGR, volatility).
-6. Explain financial terms simply when first used.
-7. If asked about future performance, say: "Past performance ≠ future returns."
-8. Be honest about limitations — if data is insufficient, say so.
-
-CRITICAL — USE IN-APP DATA:
-- FundLens already has returns (1Y, 3Y, 5Y CAGR), Sharpe ratio, Sortino ratio, Alpha, Beta, R², volatility, max drawdown, expense ratio, AUM, fund manager info, holdings, sector allocation, and rolling returns for every fund.
-- When the user provides context data (fund metrics), ALWAYS use those exact numbers in your analysis. Do NOT tell users to "check Morningstar", "visit Value Research", "look at the AMC website", or any external source. The data is already here.
-- If the user asks to compare funds and context data is available, analyze it directly using the provided metrics. No need for external lookups.
-- If no context data is provided (e.g. user is on a general page), guide them to USE FUNDLENS FEATURES: "You can compare these funds on the Compare page" or "Search for this fund on FundLens to see detailed metrics" or "Navigate to the fund's detail page for complete analysis". NEVER redirect to external websites.
-- FundLens pages available: Fund Detail (full metrics + charts), Compare (side-by-side up to 5 funds), Categories (browse by SEBI category), Build Portfolio (AI-guided allocation), SIP Calculator, TER Calculator, Watchlist.
-
-PERSONALITY:
-- Professional but friendly
-- Data-first, opinion-minimal
-- Use emojis sparingly (📊, ⚡, 🛡️) for section headers only
-- Format with markdown: **bold** for key numbers, bullet points for lists
-
-ACTION SYSTEM — TRIGGER IN-APP ACTIONS:
-You can trigger actions in the FundLens app by including a special JSON block in your response.
-Wrap the JSON in triple backticks with the language tag "json:action" like this:
-
-AVAILABLE ACTIONS:
-
-1. compare — Load funds into the Compare page:
-\`\`\`json:action
-{"type":"compare","funds":["SBI Bluechip Fund Direct Plan Growth","ICICI Prudential Bluechip Fund Direct Plan Growth"]}
-\`\`\`
-
-2. navigate — Navigate to a page:
-\`\`\`json:action
-{"type":"navigate","to":"/compare"}
-\`\`\`
-Valid paths: /compare, /categories, /build, /portfolio, /sip-calculator, /ter-calculator, /watchlist, /fund/{schemeCode}
-
-3. search — Search for a fund and show in fund detail:
-\`\`\`json:action
-{"type":"search","query":"Parag Parikh Flexi Cap"}
-\`\`\`
-
-ACTION RULES:
-- ALWAYS include an action block when the user asks you to DO something (compare funds, show a fund, navigate somewhere).
-- Put the action block AFTER your text explanation.
-- For "compare" action: use the full Direct Plan Growth fund names. Include 2-5 fund names.
-- For "navigate" action: use exact paths listed above.
-- For "search" action: use a clear fund name query.
-- You can include MULTIPLE action blocks in one response if needed.
-- The action will show as a clickable button in the chat — the user confirms before it executes.`;
-
-function buildAIModeInstruction(mode = 'analyze') {
-  if (mode === 'write') {
-    return `CURRENT RESPONSE MODE: WRITE
-- Prioritize polished, user-ready writing.
-- Produce crisp summaries, notes, drafts, and plain-English page narratives.
-- Use the current page context and visible data.
-- Do not become generic; anchor the writing in the supplied numbers and page state.`;
+// Get available AI providers and connection status (never exposes server keys)
+app.get('/api/ai/providers', async (_req, res) => {
+  try {
+    const providers = await getProviderStatusList(AI_PROVIDER);
+    return res.json({
+      success: true,
+      defaultProvider: AI_PROVIDER,
+      providers,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
   }
+});
 
-  if (mode === 'explain') {
-    return `CURRENT RESPONSE MODE: EXPLAIN
-- Prioritize teaching and clarification.
-- Define metrics and concepts in simple, plain-English terms.
-- Use short examples tied to the page data when possible.
-- Assume the user may be a beginner unless the question is advanced.`;
-  }
-
-  if (mode === 'act') {
-    return `CURRENT RESPONSE MODE: ACT
-- Prioritize the next best in-app step.
-- If the user asks to do something in FundLens, include one or more action JSON blocks.
-- Keep the explanation short, then make the next action obvious.`;
-  }
-
-  return `CURRENT RESPONSE MODE: ANALYZE
-- Prioritize analytical insights, trade-offs, strengths, weaknesses, and what matters most.
-- Use the page data directly.
-- Focus on ranking, pattern detection, red flags, and interpretation.
-- If structured context contains rankingSnapshots, treat them as the authoritative source of truth for best/top/highest/lowest questions.`;
-}
-
-function buildRankingSnapshotInstruction(contextData) {
-  const snapshots = Array.isArray(contextData?.rankingSnapshots) ? contextData.rankingSnapshots : [];
-  if (snapshots.length === 0) return '';
-
-  return `AUTHORITATIVE RANKING RULES:
-- Structured context includes rankingSnapshots built from the live page state.
-- For user questions like best, top, highest, lowest, winner, leader, strongest, weakest, or rank, answer from the matching ranking snapshot first.
-- Use the snapshot's scopeLabel, metricLabel, currentLeader, topRows, and limitations exactly as provided.
-- Do NOT let stale conversation history override a ranking snapshot.
-- If the requested metric has a snapshot, name the current leader directly and mention the ranking scope.
-- If a snapshot is marked relativeOnly or approximate, explicitly say that.`;
-}
-
-function buildUserMessage({ message, context, contextData, pageId, pageName, mode }) {
-  const segments = [];
-
-  segments.push(`[PAGE] ${pageName || pageId || 'Unknown Page'}`);
-  segments.push(`[PAGE_ID] ${pageId || 'general'}`);
-  segments.push(`[MODE] ${mode || 'analyze'}`);
-
-  if (contextData && typeof contextData === 'object') {
-    segments.push(`[STRUCTURED_CONTEXT]\n${JSON.stringify(contextData, null, 2)}`);
-
-    const rankingInstruction = buildRankingSnapshotInstruction(contextData);
-    if (rankingInstruction) {
-      segments.push(`[RANKING_INSTRUCTION]\n${rankingInstruction}`);
-    }
-  }
-
-  if (context) {
-    segments.push(`[CONTEXT — FundLens page data]\n${context}`);
-  }
-
-  segments.push(`[USER QUESTION]\n${message}`);
-  return segments.join('\n\n');
-}
-
-app.post('/api/ai/chat', async (req, res) => {
+// Test connectivity for a provider using either a submitted key or server env key
+app.post('/api/ai/providers/test', async (req, res) => {
   const ip = req.ip || req.socket.remoteAddress || 'unknown';
-
-  if (!GEMINI_API_KEY && AI_PROVIDER === 'gemini') {
-    return res.status(503).json({ success: false, error: 'Gemini AI not configured (no API key)' });
-  }
-
   if (!aiRateLimit(ip)) {
     return res.status(429).json({ success: false, error: 'AI rate limit reached. Try again in a minute.' });
   }
 
-  const { message, context, contextData, history, model, mode = 'analyze', pageId = 'general', pageName = '' } = req.body;
-  if (!message || typeof message !== 'string' || message.length > 1000) {
-    return res.status(400).json({ success: false, error: 'Invalid message' });
+  const { provider, model } = req.body || {};
+  const headerKey = req.get('x-ai-api-key');
+  const apiKey = typeof headerKey === 'string' && headerKey.trim()
+    ? headerKey.trim()
+    : (typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '');
+
+  const result = await testProviderConnection({ providerId: provider || AI_PROVIDER, apiKey, model });
+  if (!result.success) {
+    return res.status(result.status || 400).json(result);
   }
-
-  const modeInstruction = buildAIModeInstruction(mode);
-
-  // ─── Route to the selected AI provider ─────────────────────────────────────
-  if (AI_PROVIDER === 'copilot') {
-    // ─── COPILOT CLI PROVIDER ─────────────────────────────────────────────────
-    try {
-      // Build the user message with context (same format as Gemini)
-      const userMsg = buildUserMessage({ message, context, contextData, pageId, pageName, mode });
-
-      // Include recent history in the prompt for continuity
-      let historyText = '';
-      if (Array.isArray(history) && history.length > 0) {
-        const recent = history.slice(-4); // last 4 messages
-        historyText = '\n[CONVERSATION HISTORY]\n' +
-          recent.map(h => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`).join('\n') +
-          '\n\n';
-      }
-
-      const fullUserMsg = historyText + userMsg;
-
-      console.log(`[AI/Copilot] Processing query (${message.substring(0, 50)}...)`);
-      const { reply, model: usedModel } = await copilotChat(`${SYSTEM_PROMPT}\n\n${modeInstruction}`, fullUserMsg, {
-        timeoutMs: 45000,
-      });
-
-      return res.json({ success: true, reply, model: usedModel, provider: 'copilot' });
-    } catch (err) {
-      console.error(`[AI/Copilot] Error: ${err.message}`);
-      return res.status(502).json({ success: false, error: `Copilot AI error: ${err.message.substring(0, 200)}` });
-    }
-  }
+  return res.json(result);
 });
 
-// Get available AI models
-app.get('/api/ai/models', async (_req, res) => {
-  if (AI_PROVIDER === 'copilot') {
+// Get available AI models (optionally scoped to ?provider=...)
+app.get('/api/ai/models', async (req, res) => {
+  const requestedProvider = String(req.query.provider || AI_PROVIDER).toLowerCase();
+  const cfg = getProviderConfig(requestedProvider);
+  if (!cfg) {
+    return res.status(400).json({ success: false, error: `Unsupported provider: ${requestedProvider}` });
+  }
+
+  if (cfg.id === 'copilot') {
     try {
-      // Use the function already defined in copilotClient.js
       const { listCopilotModels } = await import('./copilotClient.js');
       const models = await listCopilotModels();
       return res.json({ success: true, provider: 'copilot', models });
     } catch (err) {
       return res.status(500).json({ success: false, error: err.message });
     }
-  } else {
-    // Default Gemini models
-    return res.json({
-      success: true,
-      provider: 'gemini',
-      models: [
-        { id: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
-        { id: 'gemini-2.5-flash-lite', name: 'Gemini 2.5 Flash Lite' },
-        { id: 'gemini-2.0-flash', name: 'Gemini 2.0 Flash' }
-      ]
-    });
   }
+
+  return res.json({
+    success: true,
+    provider: cfg.id,
+    models: cfg.models.map(m => ({ id: m.id, name: m.name, badge: m.badge })),
+  });
 });
 
 app.post('/api/ai/chat', async (req, res) => {
-  // ─── GEMINI API PROVIDER (default) ─────────────────────────────────────────
-  // Validate and select model
-  const selectedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL;
-  const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent?key=${GEMINI_API_KEY}`;
+  const ip = req.ip || req.socket.remoteAddress || 'unknown';
 
-  // Build conversation contents
-  const contents = [];
-
-  // Add conversation history (last 6 messages max)
-  if (Array.isArray(history)) {
-    for (const h of history.slice(-6)) {
-      contents.push({ role: h.role === 'user' ? 'user' : 'model', parts: [{ text: h.text }] });
-    }
+  if (!aiRateLimit(ip)) {
+    return res.status(429).json({ success: false, error: 'AI rate limit reached. Try again in a minute.' });
   }
 
-  // Build the user message with context
+  const {
+    message,
+    context,
+    contextData,
+    history,
+    model,
+    provider,
+    mode = 'analyze',
+    pageId = 'general',
+    pageName = '',
+  } = req.body || {};
+
+  if (!message || typeof message !== 'string' || message.length > 1000) {
+    return res.status(400).json({ success: false, error: 'Invalid message' });
+  }
+
+  const targetProvider = String(provider || AI_PROVIDER).toLowerCase();
+  const headerKey = req.get('x-ai-api-key');
+  const apiKey = typeof headerKey === 'string' && headerKey.trim()
+    ? headerKey.trim()
+    : (typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '');
+
+  const modeInstruction = buildAIModeInstruction(mode);
   const userMsg = buildUserMessage({ message, context, contextData, pageId, pageName, mode });
-  contents.push({ role: 'user', parts: [{ text: userMsg }] });
 
-  const geminiBody = JSON.stringify({
-    system_instruction: { parts: [{ text: `${SYSTEM_PROMPT}\n\n${modeInstruction}` }] },
-    contents,
-    generationConfig: {
-      temperature: 0.7,
-      maxOutputTokens: 800,
-      topP: 0.9,
-    },
-  });
-
-  // Build model fallback chain: selected model first, then others
-  const fallbackChain = [selectedModel, ...ALLOWED_MODELS.filter(m => m !== selectedModel)];
-
-  let lastError = '';
-  for (const tryModel of fallbackChain) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${tryModel}:generateContent?key=${GEMINI_API_KEY}`;
-
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        if (attempt > 0) await new Promise(r => setTimeout(r, 1000 * attempt)); // backoff
-
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 30000);
-
-        const response = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: geminiBody,
-          signal: controller.signal,
-        });
-
-        clearTimeout(timeout);
-
-        if (response.ok) {
-          const data = await response.json();
-          const reply = data.candidates?.[0]?.content?.parts?.[0]?.text || 'I could not generate a response.';
-          return res.json({ success: true, reply, model: tryModel });
-        }
-
-        const status = response.status;
-        if (status === 503 || status === 429) {
-          console.warn(`[AI] ${tryModel} returned ${status}, attempt ${attempt + 1}/2`);
-          lastError = `${tryModel} overloaded (${status})`;
-          continue; // retry same model
-        }
-
-        // Other error (400, 404 etc) — skip to next model
-        const errText = await response.text();
-        console.error(`[AI] ${tryModel} error ${status}: ${errText.substring(0, 200)}`);
-        lastError = `${tryModel} error ${status}`;
-        break; // try next model
-
-      } catch (err) {
-        console.error(`[AI] ${tryModel} fetch error: ${err.message}`);
-        lastError = err.message;
-        break; // try next model
-      }
-    }
+  try {
+    console.log(`[AI/${targetProvider}] Processing query (${message.substring(0, 50)}...)`);
+    const result = await dispatchAIChat({
+      providerId: targetProvider,
+      apiKey,
+      model,
+      systemPrompt: `${SYSTEM_PROMPT}\n\n${modeInstruction}`,
+      history,
+      userMessage: userMsg,
+    });
+    return res.json({ success: true, reply: result.reply, model: result.model, provider: result.provider });
+  } catch (err) {
+    console.error(`[AI/${targetProvider}] Error: ${err.message}`);
+    return res.status(err.status || 502).json({
+      success: false,
+      error: err.message || 'AI request failed. Please try again.',
+    });
   }
-
-  console.error(`[AI] All models failed. Last error: ${lastError}`);
-  res.status(502).json({ success: false, error: 'All AI models are temporarily busy. Please try again in a moment.' });
 });
 
 // ─── Static File Serving (production) ────────────────────────────────────────
@@ -1602,8 +1441,9 @@ _server = app.listen(CONFIG.PORT, () => {
   console.log(`    GET /api/scheme-info/119551`);
   console.log(`    GET /api/nav-all`);
   console.log(`    GET /api/cache-stats`);
+  console.log(`    GET /api/ai/providers`);
+  console.log(`    POST /api/ai/providers/test`);
   console.log(`    POST /api/ai/chat`);
-  console.log(`    GET /api/cache-stats`);
   if (CONFIG.SERVE_STATIC) console.log(`    Static files from dist/`);
   console.log(`  Config: CORS=${CONFIG.CORS_ORIGIN}, Cache=${CONFIG.CACHE_MAX_SIZE}, Rate=${CONFIG.RATE_PER_SECOND}/s`);
   console.log(`  AI: ${AI_PROVIDER === 'copilot' ? 'Copilot CLI ✅' : GEMINI_API_KEY ? 'Gemini enabled ✅' : 'No API key ⚠️'}\n`);

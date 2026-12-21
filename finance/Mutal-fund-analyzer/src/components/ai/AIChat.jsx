@@ -1,19 +1,15 @@
 import { useState, useRef, useEffect, memo, useCallback, useMemo } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { X, Send, Sparkles, AlertTriangle, RotateCcw, Minimize2, Expand, ChevronDown, Trash2, Plus, History, MessageSquare, StopCircle, Play, ArrowRight, GitCompare, Search as SearchIcon, Navigation, Wand2, Brain, Lightbulb, Zap } from 'lucide-react';
+import { X, Send, Sparkles, AlertTriangle, RotateCcw, Minimize2, Expand, ChevronDown, Trash2, Plus, History, MessageSquare, StopCircle, Play, ArrowRight, GitCompare, Search as SearchIcon, Navigation, Wand2, Brain, Lightbulb, Zap, Settings2, Power } from 'lucide-react';
 import { sendAIMessage } from '../../services/aiService';
+import { useAssistant } from '../../context/AssistantContext';
 import PortfolioPlanCard from './PortfolioPlanCard';
 import {
   getAllSessions, createSession, loadSession,
   saveSession, deleteSession,
 } from '../../services/chatSessionManager';
 import { AI_MODE_OPTIONS, getInputPlaceholder, getSuggestionsForMode } from '../../services/pageAI';
-
-const GEMINI_MODELS = [
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', badge: '⚡ Fast' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite', badge: '🪶 Light' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', badge: '⚡ Stable' },
-];
 
 // ── ActionButton: renders a clickable action the AI suggested ───────────
 function ActionButton({ action, onAction }) {
@@ -135,6 +131,19 @@ const MODE_META = {
  * @param {function} onAction — Callback when user clicks an AI-suggested action button
  */
 function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = false, initialMessage = '', onPlanGenerated = null, onAction = null, pageId = 'general', defaultMode = 'analyze' }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const {
+    activeProvider,
+    activeApiKey,
+    activeModel,
+    bridgeConfig,
+    connectedProviders,
+    isConnected,
+    setActiveProvider,
+    setProviderModel,
+    disableAssistant,
+  } = useAssistant();
 
   // ── Session Manager ───────────────────────────────────────────────────────
   const [sessions, setSessions] = useState([]);
@@ -149,8 +158,6 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
   const [selectedMode, setSelectedMode] = useState(defaultMode);
-  const [availableModels, setAvailableModels] = useState(GEMINI_MODELS);
-  const [selectedModel, setSelectedModel] = useState(GEMINI_MODELS[0]);
   const [showModelPicker, setShowModelPicker] = useState(false);
   const [panelWidth, setPanelWidth] = useState(420);
   const [chatReady, setChatReady] = useState(false);
@@ -158,8 +165,30 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
   const inputRef = useRef(null);
   const isDragging = useRef(false);
   const abortRef = useRef(null);
-  const didLoadModels = useRef(false);
   const sessionNamespace = useMemo(() => pageId || pageName || 'global', [pageId, pageName]);
+
+  const availableModels = useMemo(() => {
+    const models = activeProvider?.models || [];
+    return models.map(m => ({
+      id: m.id,
+      label: m.name || m.id,
+      badge: m.badge || activeProvider?.shortName || 'AI',
+    }));
+  }, [activeProvider]);
+
+  const selectedModel = useMemo(() => ({
+    id: activeModel?.id || availableModels[0]?.id || 'gemini-2.5-flash',
+    label: activeModel?.name || availableModels[0]?.label || 'Gemini 2.5 Flash',
+    badge: activeModel?.badge || activeProvider?.shortName || 'AI',
+  }), [activeModel, availableModels, activeProvider]);
+
+  const goToProviderSettings = useCallback(() => {
+    setShowModelPicker(false);
+    setIsOpen(false);
+    setMode('split');
+    const from = encodeURIComponent(`${location.pathname}${location.search}`);
+    navigate(`/assistant?from=${from}`);
+  }, [location.pathname, location.search, navigate]);
 
   const activeSuggestions = useMemo(() => getSuggestionsForMode(suggestions, selectedMode), [suggestions, selectedMode]);
   const inputPlaceholder = useMemo(() => getInputPlaceholder(selectedMode, pageName), [selectedMode, pageName]);
@@ -226,28 +255,6 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
     }
   };
 
-  // ── Model fetch ───────────────────────────────────────────────────────────
-  useEffect(() => {
-    if (!isOpen || didLoadModels.current) return;
-
-    didLoadModels.current = true;
-
-    fetch('/api/ai/models')
-      .then(r => r.json())
-      .then(data => {
-        if (data.success && data.models && data.models.length > 0) {
-          const formatted = data.models.map(m => ({
-            id: m.id,
-            label: m.name || m.id,
-            badge: data.provider === 'copilot' ? '✨ Copilot' : '⚡ AI',
-          }));
-          setAvailableModels(formatted);
-          setSelectedModel(formatted[0]);
-        }
-      })
-      .catch(console.error);
-  }, [isOpen]);
-
   // ── Layout effects ────────────────────────────────────────────────────────
   useEffect(() => {
     const root = document.getElementById('root');
@@ -284,6 +291,10 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
   // ── Messaging ─────────────────────────────────────────────────────────────
   const sendMessage = useCallback(async (text) => {
     if (!text.trim() || loading) return;
+    if (!isConnected) {
+      setError('Connect an AI provider first to send messages.');
+      return;
+    }
     const userMsg = { role: 'user', text: text.trim(), time: new Date() };
     setMessages(prev => [...prev, userMsg]);
     setInput('');
@@ -295,7 +306,12 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
 
     try {
        const history = messages.map(m => ({ role: m.role, text: m.text }));
+       const useLocalBridge = activeProvider?.id === 'copilot' && activeProvider?.connectionSource === 'bridge';
        const reply = await sendAIMessage(text.trim(), context, history, selectedModel.id, {
+         provider: activeProvider?.id || 'gemini',
+         apiKey: activeApiKey,
+         bridgeUrl: useLocalBridge ? bridgeConfig?.url : '',
+         bridgeToken: useLocalBridge ? bridgeConfig?.token : '',
          signal: controller.signal,
          mode: selectedMode,
          pageId,
@@ -312,7 +328,7 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
       abortRef.current = null;
       setLoading(false);
     }
-  }, [loading, context, messages, selectedModel, selectedMode, pageId, pageName]);
+  }, [loading, isConnected, context, messages, selectedModel, activeProvider, activeApiKey, bridgeConfig, selectedMode, pageId, pageName]);
 
   const stopGeneration = useCallback(() => {
     if (abortRef.current) {
@@ -520,23 +536,50 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
                 </div>
 
                 <div className="flex items-center gap-1">
-                  {/* Model Selector */}
+                  {/* Provider & Model Selector */}
                   <div className="relative">
                     <button
                       onClick={() => setShowModelPicker(!showModelPicker)}
                       className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[0.65rem] font-semibold bg-bg-surface border border-border/50 text-text-secondary hover:text-accent-amber hover:border-accent-amber/30 transition-colors"
+                      title="Switch model or provider"
                     >
-                      <span className="text-accent-amber">{selectedModel.badge}</span>
-                      <span>{selectedModel.label.replace('Gemini ', '')}</span>
+                      <span className={`w-1.5 h-1.5 rounded-full ${isConnected ? 'bg-accent-green' : 'bg-accent-amber animate-pulse'}`} />
+                      <span className="text-accent-amber">
+                        {activeProvider?.shortName || 'AI'}
+                        {activeProvider?.connectionSource === 'bridge' ? ' · Bridge' : ''}
+                      </span>
+                      <span className="hidden sm:inline max-w-[90px] truncate">{selectedModel.label.replace('Gemini ', '')}</span>
                       <ChevronDown className="w-3 h-3 opacity-50" />
                     </button>
                     {showModelPicker && (
-                      <div className="absolute right-0 top-full mt-1 w-52 bg-bg-surface border border-border rounded-xl shadow-xl z-50 p-1">
+                      <div className="absolute right-0 top-full mt-1 w-60 bg-bg-surface border border-border rounded-xl shadow-xl z-50 p-1.5 space-y-1">
+                        {connectedProviders.length > 1 && (
+                          <div className="pb-1.5 mb-1 border-b border-border/60">
+                            <p className="px-2.5 py-1 text-[0.6rem] uppercase tracking-wider text-text-muted font-semibold">Connected Providers</p>
+                            {connectedProviders.map(p => (
+                              <button
+                                key={p.id}
+                                onClick={() => { setActiveProvider(p.id); setShowModelPicker(false); }}
+                                className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between transition-all ${
+                                  activeProvider?.id === p.id
+                                    ? 'bg-accent-teal/15 text-accent-teal'
+                                    : 'text-text-secondary hover:text-text-primary hover:bg-bg-card'
+                                }`}
+                              >
+                                <span>{p.name}</span>
+                                {activeProvider?.id === p.id && <span className="text-[0.6rem] font-bold">Active</span>}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        <p className="px-2.5 py-1 text-[0.6rem] uppercase tracking-wider text-text-muted font-semibold">
+                          {activeProvider?.shortName || 'AI'} Models
+                        </p>
                         {availableModels.map(m => (
                           <button
                             key={m.id}
-                            onClick={() => { setSelectedModel(m); setShowModelPicker(false); }}
-                            className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-all ${selectedModel.id === m.id
+                            onClick={() => { setProviderModel(activeProvider.id, m.id); setShowModelPicker(false); }}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium transition-all ${selectedModel.id === m.id
                                 ? 'bg-accent-amber/10 text-accent-amber'
                                 : 'text-text-secondary hover:text-text-primary hover:bg-bg-card'
                               }`}
@@ -545,9 +588,39 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
                             <span className="ml-2 text-[0.6rem] opacity-70">{m.badge}</span>
                           </button>
                         ))}
+                        <div className="pt-1.5 mt-1 border-t border-border/60">
+                          <button
+                            onClick={goToProviderSettings}
+                            className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-semibold text-accent-amber hover:bg-accent-amber/10 transition-colors"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Settings2 className="w-3.5 h-3.5" />
+                              Connect / Switch Providers
+                            </span>
+                            <ArrowRight className="w-3 h-3" />
+                          </button>
+                        </div>
                       </div>
                     )}
                   </div>
+
+                  {/* Provider Settings */}
+                  <button
+                    onClick={goToProviderSettings}
+                    className="p-1.5 rounded-lg text-text-muted hover:text-accent-amber hover:bg-bg-surface transition-colors"
+                    title="Manage AI Providers"
+                  >
+                    <Settings2 className="w-4 h-4" />
+                  </button>
+
+                  {/* Turn Assistant Off */}
+                  <button
+                    onClick={() => { setIsOpen(false); setMode('split'); disableAssistant(); }}
+                    className="p-1.5 rounded-lg text-text-muted hover:text-accent-rose hover:bg-bg-surface transition-colors"
+                    title="Turn off AI Assistant"
+                  >
+                    <Power className="w-3.5 h-3.5" />
+                  </button>
 
                   {/* Session History */}
                   <button
@@ -653,6 +726,28 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
                       : 'Analyze visible data, tradeoffs, and what matters most on this page.'}
                   </p>
                 </div>
+                {!isConnected && (
+                  <div className={`mb-3 p-3.5 rounded-xl bg-accent-amber/10 border border-accent-amber/30 ${mode === 'full' ? 'max-w-3xl mx-auto' : ''}`}>
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle className="w-4 h-4 text-accent-amber shrink-0 mt-0.5" />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-bold text-text-highlight">No AI provider connected</p>
+                        <p className="text-[0.7rem] text-text-secondary mt-0.5">
+                          Connect Gemini, OpenAI, Claude, Groq, OpenRouter, or GitHub Copilot CLI to start chatting.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={goToProviderSettings}
+                          className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-accent-amber text-bg-primary hover:bg-accent-amber-dim transition-colors"
+                        >
+                          Connect a Provider
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {messages.length === 0 && (
                   <div className={`text-center ${mode === 'full' ? 'py-16' : 'py-6'}`}>
                     <Sparkles className={`text-accent-amber/30 mx-auto mb-3 ${mode === 'full' ? 'w-14 h-14' : 'w-10 h-10'}`} />
@@ -725,10 +820,10 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
                      type="text"
                      value={input}
                      onChange={e => setInput(e.target.value)}
-                     placeholder={inputPlaceholder}
-                     className={`flex-1 bg-bg-input border border-border rounded-xl px-3.5 text-text-primary placeholder:text-text-muted outline-none focus:border-accent-amber/50 transition-colors ${mode === 'full' ? 'py-3 text-base' : 'py-2.5 text-sm'}`}
+                     placeholder={isConnected ? inputPlaceholder : 'Connect a provider to ask FundLens AI…'}
+                     className={`flex-1 bg-bg-input border border-border rounded-xl px-3.5 text-text-primary placeholder:text-text-muted outline-none focus:border-accent-amber/50 transition-colors disabled:opacity-60 ${mode === 'full' ? 'py-3 text-base' : 'py-2.5 text-sm'}`}
                      maxLength={500}
-                     disabled={loading}
+                     disabled={loading || !isConnected}
                   />
                   {loading ? (
                     <button
@@ -742,7 +837,7 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
                   ) : (
                     <button
                       type="submit"
-                      disabled={!input.trim()}
+                      disabled={!input.trim() || !isConnected}
                       className={`rounded-xl bg-accent-amber text-bg-primary disabled:opacity-30 disabled:cursor-not-allowed hover:bg-accent-amber-dim transition-colors ${mode === 'full' ? 'p-3' : 'p-2.5'}`}
                     >
                       <Send className="w-4 h-4" />

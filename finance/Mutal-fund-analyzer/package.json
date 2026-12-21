@@ -6,10 +6,12 @@
   "scripts": {
     "dev": "vite",
     "proxy": "node server/proxy.js",
+    "bridge": "node server/copilotBridge.js",
     "build": "vite build",
     "start": "node server/proxy.js",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:spec": "node --test server/assistant.spec.test.js",
     "test:watch": "vitest",
     "preview": "vite preview"
   },
