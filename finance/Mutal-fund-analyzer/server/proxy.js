@@ -1441,10 +1441,18 @@ app.post('/api/ai/chat', async (req, res) => {
 if (CONFIG.SERVE_STATIC) {
   const distPath = path.join(__dirname, '..', 'dist');
   if (existsSync(distPath)) {
-    app.use(express.static(distPath, { maxAge: '1d' }));
-    // Express 5 SPA fallback — serve index.html for all non-API GET routes
+    app.use(express.static(distPath, {
+      maxAge: '1d',
+      setHeaders: (res, filePath) => {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        }
+      },
+    }));
+    // Express 5 SPA fallback — serve uncached index.html for client routes (never for missing /assets/*)
     app.use((req, res, next) => {
-      if (req.method === 'GET' && !req.path.startsWith('/api')) {
+      if (req.method === 'GET' && !req.path.startsWith('/api') && !req.path.startsWith('/assets/')) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         return res.sendFile(path.join(distPath, 'index.html'));
       }
       return next();

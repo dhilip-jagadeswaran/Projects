@@ -20,6 +20,11 @@ export default class ErrorBoundary extends Component {
   }
 
   handleReset = () => {
+    const msg = String(this.state.error?.message || '').toLowerCase();
+    if (msg.includes('dynamically imported module') || msg.includes('module script')) {
+      window.location.reload();
+      return;
+    }
     this.setState({ hasError: false, error: null, errorInfo: null });
   };
 

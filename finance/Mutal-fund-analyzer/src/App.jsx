@@ -5,19 +5,45 @@ import Navbar from './components/ui/Navbar';
 import ErrorBoundary from './components/common/ErrorBoundary';
 import './index.css';
 
-const Home = lazy(() => import('./pages/Home'));
-const FundDetail = lazy(() => import('./pages/FundDetail'));
-const Compare = lazy(() => import('./pages/Compare'));
-const Categories = lazy(() => import('./pages/Categories'));
-const CategoryFunds = lazy(() => import('./pages/CategoryFunds'));
-const Watchlist = lazy(() => import('./pages/Watchlist'));
-const Guide = lazy(() => import('./pages/Guide'));
-const SIPCalculator = lazy(() => import('./pages/SIPCalculator'));
-const TERCalculator = lazy(() => import('./pages/TERCalculator'));
-const Login = lazy(() => import('./pages/Login'));
-const Portfolio = lazy(() => import('./pages/Portfolio'));
-const BuildPortfolio = lazy(() => import('./pages/BuildPortfolio'));
-const AssistantSetup = lazy(() => import('./pages/AssistantSetup'));
+const CHUNK_RELOAD_KEY = 'fundlens_chunk_reload';
+
+function isChunkLoadError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('error loading dynamically imported module');
+}
+
+function lazyWithRetry(importer) {
+  return lazy(async () => {
+    try {
+      const mod = await importer();
+      sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      return mod;
+    } catch (err) {
+      if (isChunkLoadError(err) && !sessionStorage.getItem(CHUNK_RELOAD_KEY)) {
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+        window.location.reload();
+        return new Promise(() => {});
+      }
+      throw err;
+    }
+  });
+}
+
+const Home = lazyWithRetry(() => import('./pages/Home'));
+const FundDetail = lazyWithRetry(() => import('./pages/FundDetail'));
+const Compare = lazyWithRetry(() => import('./pages/Compare'));
+const Categories = lazyWithRetry(() => import('./pages/Categories'));
+const CategoryFunds = lazyWithRetry(() => import('./pages/CategoryFunds'));
+const Watchlist = lazyWithRetry(() => import('./pages/Watchlist'));
+const Guide = lazyWithRetry(() => import('./pages/Guide'));
+const SIPCalculator = lazyWithRetry(() => import('./pages/SIPCalculator'));
+const TERCalculator = lazyWithRetry(() => import('./pages/TERCalculator'));
+const Login = lazyWithRetry(() => import('./pages/Login'));
+const Portfolio = lazyWithRetry(() => import('./pages/Portfolio'));
+const BuildPortfolio = lazyWithRetry(() => import('./pages/BuildPortfolio'));
+const AssistantSetup = lazyWithRetry(() => import('./pages/AssistantSetup'));
 
 function PageFallback() {
   return (
