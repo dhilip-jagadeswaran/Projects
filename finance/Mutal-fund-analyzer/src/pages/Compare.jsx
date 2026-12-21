@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef, useMemo, lazy, Suspense } fro
 import { useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { Search, X, Plus, AlertTriangle, BarChart3, Download } from 'lucide-react';
-import { getSchemeDetails, searchSchemes } from '../services/mfService';
+import { getSchemeDetails, searchSchemes, batchCompare } from '../services/mfService';
 import { exportToPDF } from '../utils/pdfExport';
 import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid, Legend } from 'recharts';
 import Disclaimer from '../components/ui/Disclaimer';
@@ -164,13 +164,64 @@ export default function Compare() {
 
   const showDropdown = searchResults.length > 0 || searching || (searchQuery.length >= 2 && !searching && searchResults.length === 0);
 
-  // Load initial codes from URL
+  const urlCodesParam = searchParams.get('codes') || '';
+
+  // Sync funds state with URL ?codes= (supports initial load, PopularComparisons links, and Back/Forward)
   useEffect(() => {
-    const codes = (searchParams.get('codes') || '').split(',').filter(Boolean);
-    if (codes.length > 0) {
-      codes.forEach((c, i) => addFund(c, i));
-    }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const urlCodes = urlCodesParam.split(',').map(c => c.trim()).filter(Boolean).slice(0, 5);
+    const urlSet = new Set(urlCodes);
+
+    setFunds(prev => {
+      const next = prev.filter(f => urlSet.has(String(f.code)));
+      return next.length === prev.length ? prev : next;
+    });
+
+    if (urlCodes.length === 0) return;
+
+    const missing = urlCodes.filter(
+      c => !fundsRef.current.some(f => String(f.code) === c) && !pendingCodes.current.has(c)
+    );
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    missing.forEach(c => pendingCodes.current.add(c));
+    setLoading(true);
+
+    batchCompare(missing)
+      .then(results => {
+        if (cancelled) return;
+        const byCode = new Map(
+          (results || [])
+            .filter(r => r && !r.error)
+            .map(r => [String(r.schemeCode || r.meta?.scheme_code || ''), r])
+        );
+        setFunds(prev => {
+          const existing = new Set(prev.map(f => String(f.code)));
+          const added = [];
+          urlCodes.forEach((code, idx) => {
+            if (existing.has(code)) return;
+            const data = byCode.get(code);
+            if (!data) return;
+            added.push({
+              code,
+              ...data,
+              color: FUND_COLORS[idx % FUND_COLORS.length],
+            });
+          });
+          if (added.length === 0) return prev;
+          return [...prev, ...added].slice(0, 5);
+        });
+      })
+      .catch(err => {
+        console.error('Batch compare failed:', err);
+      })
+      .finally(() => {
+        missing.forEach(c => pendingCodes.current.delete(c));
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => { cancelled = true; };
+  }, [urlCodesParam]);
 
   function removeFund(code) {
     pendingCodes.current.delete(String(code));
@@ -188,33 +239,48 @@ export default function Compare() {
     if (funds.length === 0) return [];
 
     const selectedPeriod = PERIODS.find(p => p.key === chartPeriod);
-    const cutoff = selectedPeriod.days === Infinity
-      ? new Date(0)
-      : new Date(Date.now() - selectedPeriod.days * 24 * 60 * 60 * 1000); // eslint-disable-line react-hooks/purity -- cutoff recalculates on period change via user action
+    const cutoffMs = selectedPeriod.days === Infinity
+      ? 0
+      : Date.now() - selectedPeriod.days * 24 * 60 * 60 * 1000; // eslint-disable-line react-hooks/purity -- cutoff recalculates on period change via user action
 
-    // Normalize: base = 100 at start of filtered range
-    const allSeries = funds.map(f => {
-      const sorted = [...(f.data || [])]
-        .sort((a, b) => parseDate(a.date) - parseDate(b.date))
-        .filter(d => parseDate(d.date) >= cutoff);
-      const baseNAV = sorted[0] ? parseFloat(sorted[0].nav) : 1;
-      return sorted.map(d => ({
-        date: d.date,
-        [`fund_${f.code}`]: parseFloat((parseFloat(d.nav) / baseNAV * 100).toFixed(2)),
-      }));
-    });
-
-    // Merge on dates
+    // Parse timestamps once per fund, filter, sort ascending, and normalize (base = 100)
     const dateMap = new Map();
-    for (const series of allSeries) {
-      for (const point of series) {
-        const existing = dateMap.get(point.date) || { date: point.date };
-        Object.assign(existing, point);
-        dateMap.set(point.date, existing);
+    for (const f of funds) {
+      const points = [];
+      for (const d of f.data || []) {
+        const ts = parseDate(d.date).getTime();
+        if (ts >= cutoffMs) {
+          const nav = parseFloat(d.nav);
+          if (Number.isFinite(nav) && nav > 0) {
+            points.push({ date: d.date, ts, nav });
+          }
+        }
+      }
+      if (points.length === 0) continue;
+      points.sort((a, b) => a.ts - b.ts);
+      const baseNAV = points[0].nav || 1;
+      const key = `fund_${f.code}`;
+      for (const pt of points) {
+        let row = dateMap.get(pt.date);
+        if (!row) {
+          row = { date: pt.date, _ts: pt.ts };
+          dateMap.set(pt.date, row);
+        }
+        row[key] = parseFloat(((pt.nav / baseNAV) * 100).toFixed(2));
       }
     }
 
-    return [...dateMap.values()].sort((a, b) => parseDate(a.date) - parseDate(b.date));
+    const merged = [...dateMap.values()].sort((a, b) => a._ts - b._ts);
+    const MAX_POINTS = 280;
+    if (merged.length <= MAX_POINTS) return merged;
+
+    const step = (merged.length - 1) / (MAX_POINTS - 1);
+    const sampled = [];
+    for (let i = 0; i < MAX_POINTS - 1; i++) {
+      sampled.push(merged[Math.round(i * step)]);
+    }
+    sampled.push(merged[merged.length - 1]);
+    return sampled;
   }, [funds, chartPeriod]);
 
   // Compute composite attractiveness score (0–100) for inline table display
