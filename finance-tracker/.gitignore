@@ -1,0 +1,8 @@
+node_modules/
+dist/
+data/statements.json
+OpTransactionHistory*.pdf
+.env
+.env.*
+*.log
+.DS_Store

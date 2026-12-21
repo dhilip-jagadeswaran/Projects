@@ -60,10 +60,25 @@ fn env_bool(key: &str, default: bool) -> bool {
 }
 
 pub fn normalize_pg_url(raw: &str) -> String {
-    if let Some(rest) = raw.strip_prefix("postgresql+psycopg://") {
+    let base = if let Some(rest) = raw.strip_prefix("postgresql+psycopg://") {
         format!("postgres://{rest}")
     } else {
         raw.to_string()
+    };
+
+    // Strip libpq-only query params like channel_binding that sqlx-postgres does not expect
+    if let Some((prefix, query)) = base.split_once('?') {
+        let kept: Vec<&str> = query
+            .split('&')
+            .filter(|kv| !kv.is_empty() && !kv.starts_with("channel_binding="))
+            .collect();
+        if kept.is_empty() {
+            prefix.to_string()
+        } else {
+            format!("{prefix}?{}", kept.join("&"))
+        }
+    } else {
+        base
     }
 }
 

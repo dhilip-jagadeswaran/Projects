@@ -10,6 +10,7 @@ export const CATEGORY_COLORS = {
   index:   { bg: 'rgba(249, 115, 22, 0.12)', text: '#f97316', border: 'rgba(249, 115, 22, 0.25)' },
   solution:{ bg: 'rgba(244, 63, 94, 0.12)', text: '#f43f5e', border: 'rgba(244, 63, 94, 0.25)' },
   fof:     { bg: 'rgba(168, 85, 247, 0.12)', text: '#a855f7', border: 'rgba(168, 85, 247, 0.25)' },
+  bond:    { bg: 'rgba(20, 184, 166, 0.12)', text: '#14b8a6', border: 'rgba(20, 184, 166, 0.25)' },
 };
 
 export const CATEGORIES = [
@@ -518,6 +519,103 @@ export const CATEGORIES = [
       },
     ],
   },
+  {
+    id: 'bond',
+    name: 'Bond Market', experienceLevel: 'intermediate',
+    emoji: '🩵',
+    color: CATEGORY_COLORS.bond,
+    description: 'Direct fixed-income instruments — G-Secs, Corporate Bonds, T-Bills, SDLs, SGBs & more.',
+    subCategories: [
+      {
+        id: 'g-sec', name: 'Government Securities (G-Sec)', experienceLevel: 'intermediate',
+        description: 'Central government bonds issued by RBI on behalf of GoI — the benchmark risk-free rate.',
+        risk: 'Low (Credit) / High (Duration)', horizon: '1–40 years', taxation: 'Slab rate (interest); 10% LTCG on gains',
+        suitability: 'Investors wanting sovereign safety for long-duration fixed-income allocation.',
+        facts: [
+          'No credit risk — backed by Government of India; only risk is interest rate movement.',
+          'Tradeable on NSE/BSE via RBI Retail Direct or broker platforms.',
+          'Coupon (interest) is paid semi-annually and taxed at applicable income slab rate.',
+        ],
+      },
+      {
+        id: 'sdl', name: 'State Development Loans (SDL)', experienceLevel: 'intermediate',
+        description: 'Bonds issued by state governments — slightly higher yield than central G-Secs.',
+        risk: 'Very Low (Credit) / High (Duration)', horizon: '5–20 years', taxation: 'Slab rate (interest); 10% LTCG on gains',
+        suitability: 'Investors seeking marginally better yields over G-Secs with near-sovereign credit quality.',
+        facts: [
+          'Typically 25–50 bps higher yield than equivalent maturity G-Secs.',
+          'Considered near-sovereign — state default is politically near-impossible in India.',
+          'Lower liquidity than central G-Secs; wider bid-ask spreads in secondary market.',
+        ],
+      },
+      {
+        id: 't-bill', name: 'Treasury Bills (T-Bills)', experienceLevel: 'beginner',
+        description: 'Short-term sovereign instruments with maturities of 91, 182, or 364 days — zero coupon.',
+        risk: 'Very Low', horizon: '91 / 182 / 364 days', taxation: 'Slab rate (discount gain on maturity)',
+        suitability: 'Very short-term parking of surplus with guaranteed sovereign safety.',
+        facts: [
+          'Issued at a discount; redeemed at face value — no periodic coupon.',
+          'Considered the true risk-free rate benchmark for India.',
+          'RBI auctions T-Bills every week; accessible via RBI Retail Direct or NSE goBID.',
+        ],
+      },
+      {
+        id: 'corporate-bond-direct', name: 'Corporate Bonds (Direct)', experienceLevel: 'advanced',
+        description: 'Fixed-income securities issued by companies to raise debt capital — rated AAA to D.',
+        risk: 'Low to Very High (by rating)', horizon: '1–10 years', taxation: 'Slab rate (interest); 10% LTCG on gains',
+        suitability: 'Investors wanting higher fixed-income yields, comfortable with credit and liquidity risk.',
+        facts: [
+          'Higher yield than G-Secs — credit spread compensates for default risk.',
+          'Minimum investment often ₹1L–₹10L; liquidity in secondary market can be limited.',
+          'Always check credit rating (CRISIL/ICRA/CARE) and issuer fundamentals before investing.',
+        ],
+      },
+      {
+        id: 'sgb', name: 'Sovereign Gold Bond (SGB)', experienceLevel: 'beginner',
+        description: 'RBI-issued bonds denominated in grams of gold — earn 2.5% p.a. plus gold price appreciation.',
+        risk: 'Moderate (gold price volatility)', horizon: '8 years (exit after 5th year)', taxation: 'Tax-free on maturity; 2.5% interest taxed at slab',
+        suitability: 'Long-term gold investors seeking returns above physical gold with no storage risk.',
+        facts: [
+          'Capital gains on redemption at maturity (after 8 years) are completely tax-free.',
+          'Earns 2.5% p.a. interest on initial investment value — physical gold gives nothing.',
+          'Tradeable on exchanges after listing, but liquidity is thin — best held to maturity.',
+        ],
+      },
+      {
+        id: 'tax-free-bond', name: 'Tax-Free Bonds', experienceLevel: 'intermediate',
+        description: 'Long-tenor bonds from government-backed entities (NHAI, HUDCO, REC) with tax-exempt interest.',
+        risk: 'Very Low (quasi-sovereign)', horizon: '10–20 years', taxation: 'Interest fully exempt from tax; gains taxed at 10% LTCG',
+        suitability: 'High-tax-bracket investors seeking stable, tax-efficient long-term income.',
+        facts: [
+          'Interest income is 100% exempt under Section 10(15)(iv)(h) — no tax up to 30% bracket.',
+          'Effective post-tax yield is significantly higher than FD for investors in the 30% slab.',
+          'No new issuances since 2016 — available only in secondary market on BSE/NSE.',
+        ],
+      },
+      {
+        id: 'reit-invit', name: 'REITs & InvITs', experienceLevel: 'intermediate',
+        description: 'Trusts that own income-generating real estate (REITs) or infrastructure assets (InvITs), listed on exchanges.',
+        risk: 'Moderate to High', horizon: '5+ years', taxation: 'Complex — dividend, interest & capital gain components taxed differently',
+        suitability: 'Investors seeking regular income from real estate or infra assets with stock-market liquidity.',
+        facts: [
+          'SEBI mandates 90% of distributable cash flow to be paid out as distributions.',
+          'Min investment is 1 unit (₹100–₹400 approx.) after SEBI reduced lot size in 2021.',
+          'Indian REITs: Embassy, Mindspace, Brookfield. InvITs: IRB, PowerGrid, IndiGrid.',
+        ],
+      },
+      {
+        id: 'ncd', name: 'Non-Convertible Debentures (NCD)', experienceLevel: 'advanced',
+        description: 'Publicly issued corporate debt that cannot be converted to equity — typically higher yields.',
+        risk: 'Moderate to High (rating-dependent)', horizon: '2–10 years', taxation: 'Slab rate (interest); 10% LTCG on gains',
+        suitability: 'Yield-seeking investors comfortable with corporate credit risk and lower liquidity.',
+        facts: [
+          'Secured NCDs have asset backing; unsecured NCDs carry higher default risk.',
+          'Listed on BSE/NSE but secondary market liquidity is often very thin.',
+          'Interest payout can be monthly, quarterly, annual, or cumulative — choose wisely.',
+        ],
+      },
+    ],
+  },
 ];
 
 /**
@@ -532,6 +630,7 @@ export function classifyScheme(schemeType = '', schemeName = '') {
     if (name.includes('elss') || name.includes('tax')) return 'solution';
     return 'equity';
   }
+  if (type.includes('g-sec') || type.includes('gsec') || type.includes('t-bill') || type.includes('treasury') || type.includes('sdl') || type.includes('sgb') || type.includes('ncd') || type.includes('reit') || type.includes('invit') || type.includes('tax-free bond')) return 'bond';
   if (type.includes('gilt') || type.includes('bond') || type.includes('credit risk') || type.includes('banking and psu') || type.includes('floater')) return 'debt';
   if (type.includes('debt') || type.includes('liquid') || type.includes('money market')) return 'debt';
   if (type.includes('hybrid') || type.includes('balanced') || type.includes('arbitrage')) return 'hybrid';

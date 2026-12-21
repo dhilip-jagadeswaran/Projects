@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
+
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion'; // eslint-disable-line
-import { Search, Sliders, TrendingUp, ArrowLeft, Loader2, BarChart3, AlertCircle, Lock } from 'lucide-react';
+import { Search, Sliders, TrendingUp, ArrowLeft, Loader2, AlertCircle, Lock } from 'lucide-react';
+
 import { useAuth } from '../context/AuthContext';
 import PageFooter from '../components/ui/PageFooter';
 
@@ -106,6 +108,8 @@ export default function Screener() {
     const [error, setError] = useState(null);
     const [activePreset, setActivePreset] = useState(null);
 
+    const resultsRef = React.useRef(null);
+
     const runScreen = async (q) => {
         if (!q.trim()) return;
         setLoading(true); setError(null); setResults(null);
@@ -118,6 +122,8 @@ export default function Screener() {
             // New endpoint returns clean flat array directly in json.data
             const list = Array.isArray(json.data) ? json.data : [];
             setResults(list);
+            // Auto-scroll to results after a short delay
+            setTimeout(() => resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
         } catch (e) {
             setError(e.message || 'Screener unavailable — try again');
         } finally {
@@ -129,6 +135,12 @@ export default function Screener() {
         setActivePreset(i);
         setQuery(p.query);
         runScreen(p.query);
+    };
+
+    const handleQueryChange = (e) => {
+        setQuery(e.target.value);
+        // Clear preset highlight when user edits the query manually
+        setActivePreset(null);
     };
 
     return (
@@ -164,7 +176,8 @@ export default function Screener() {
                             className="flex-1 bg-transparent outline-none text-text-highlight placeholder-text-muted"
                             placeholder='e.g. "low PE with high ROE and low debt"'
                             value={query}
-                            onChange={e => setQuery(e.target.value)}
+                            onChange={handleQueryChange}
+
                         />
                     </div>
                     <button
@@ -220,7 +233,8 @@ export default function Screener() {
             )}
 
             {results && !loading && (
-                <div>
+                <div ref={resultsRef}>
+
                     <p className="text-sm text-text-muted mb-4">
                         Found <span className="text-text-highlight font-semibold">{results.length}</span> matching stocks
                     </p>

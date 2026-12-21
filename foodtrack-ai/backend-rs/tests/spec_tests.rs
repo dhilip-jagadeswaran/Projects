@@ -219,4 +219,8 @@ fn spec_analytics_totals_sheets_row_and_pdf_report() {
         normalize_pg_url("postgresql+psycopg://u:p@host:5432/db"),
         "postgres://u:p@host:5432/db"
     );
+    assert_eq!(
+        normalize_pg_url("postgresql://u:p@ep-x.aws.neon.tech/neondb?sslmode=require&channel_binding=require"),
+        "postgresql://u:p@ep-x.aws.neon.tech/neondb?sslmode=require"
+    );
 }

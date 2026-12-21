@@ -34,3 +34,8 @@ dist-ssr
 
 # Cache snapshot (runtime artifact)
 server/.cache-snapshot.json
+
+# Stray / unrelated files
+0.8
+3.5
+torrent_puller_gui.py

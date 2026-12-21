@@ -1,0 +1,53 @@
+services:
+  - type: web
+    name: foodtrack-ai
+    runtime: docker
+    rootDir: foodtrack-ai
+    dockerfilePath: ./Dockerfile.hf
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: APP_TIMEZONE
+        value: Asia/Kolkata
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: VISION_PROVIDER
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-flash-lite-latest
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-2.5-flash-lite
+      - key: GEMINI_TIMEOUT_SECONDS
+        value: "15"
+      - key: GOOGLE_SHEETS_ENABLED
+        value: "true"
+      - key: GOOGLE_SHEETS_SPREADSHEET_ID
+        value: 1IOXPcDD9L6XUekZNNCtCSUp9lwv24l16KYtP-aV8KOw
+      - key: GOOGLE_SHEETS_WORKSHEET_NAME
+        value: Meals
+      - key: MOTHER_USERNAME
+        value: amma
+      - key: MOTHER_DISPLAY_NAME
+        value: Amma
+      - key: ADMIN_USERNAME
+        value: admin
+      - key: ADMIN_DISPLAY_NAME
+        value: Admin
+      - key: DATABASE_URL
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: MOTHER_PASSWORD
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: FAMILY_INVITE_CODE
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GOOGLE_CREDENTIALS_JSON
+        sync: false

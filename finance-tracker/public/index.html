@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html class="dark" lang="en">
+<head>
+    <meta charset="utf-8"/>
+    <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+    <title>FinTrack - Smart Financial Dashboard</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #10131a;
+            color: #e1e2ec;
+            -webkit-font-smoothing: antialiased;
+            min-height: 100vh;
+        }
+        .glass-card {
+            background: rgba(29, 32, 39, 0.4);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .glass-card-hover:hover {
+            background: rgba(45, 48, 56, 0.6);
+            border: 1px solid rgba(173, 198, 255, 0.2);
+            transition: all 0.3s ease;
+        }
+        .active-glow {
+            box-shadow: 0 0 15px rgba(173, 198, 255, 0.2);
+        }
+        .material-symbols-outlined {
+            font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+        }
+        .fab-glow {
+            box-shadow: 0 4px 20px rgba(59, 130, 246, 0.4);
+        }
+        ::-webkit-scrollbar {
+            width: 4px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #10131a;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #32353c;
+            border-radius: 10px;
+        }
+        .shimmer {
+            background: linear-gradient(90deg, transparent, rgba(173, 198, 255, 0.1), transparent);
+            background-size: 200% 100%;
+            animation: shimmer 2s infinite;
+        }
+        @keyframes shimmer {
+            0% { background-position: 200% 0; }
+            100% { background-position: -200% 0; }
+        }
+        .pulse-glow {
+            animation: pulse-glow 2s infinite ease-in-out;
+        }
+        @keyframes pulse-glow {
+            0%, 100% { box-shadow: 0 0 5px rgba(173, 198, 255, 0.2); }
+            50% { box-shadow: 0 0 20px rgba(173, 198, 255, 0.5); }
+        }
+        .progress-line {
+            transition: width 1s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* ── Category Picker ──────────────────────────────── */
+        .cat-badge-btn {
+            display: inline-flex; align-items: center; gap: 4px;
+            padding: 3px 10px; border-radius: 999px;
+            font-size: 11px; font-weight: 600; cursor: pointer;
+            background: rgba(173,198,255,0.1); color: #adc6ff;
+            border: 1.5px solid transparent;
+            transition: all 0.18s ease; position: relative;
+            white-space: nowrap; user-select: none;
+        }
+        .cat-badge-btn:hover { filter: brightness(1.2); border-color: currentColor; }
+        .cat-badge-btn.open { filter: brightness(1.3); border-color: currentColor; }
+        .cat-badge-arrow { font-size: 8px; opacity: 0.7; transition: transform 0.18s; display: inline-block; }
+        .cat-badge-btn.open .cat-badge-arrow { transform: rotate(180deg); }
+        .cat-picker-wrap { position: relative; display: inline-block; }
+        .cat-picker-popup {
+            position: fixed; z-index: 99999;
+            width: 272px;
+            background: #1d2027; border: 1px solid rgba(255,255,255,0.12);
+            border-radius: 14px; box-shadow: 0 16px 48px rgba(0,0,0,0.6);
+            overflow: hidden;
+            transform-origin: top left;
+            animation: popIn 0.16s cubic-bezier(.34,1.56,.64,1) forwards;
+        }
+        @keyframes popIn {
+            from { opacity: 0; transform: scale(0.9) translateY(-4px); }
+            to   { opacity: 1; transform: scale(1) translateY(0); }
+        }
+        .cat-picker-header {
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 8px 12px 6px;
+            border-bottom: 1px solid rgba(255,255,255,0.07);
+        }
+        .cat-picker-title { font-size: 10px; font-weight: 700; color: #6b7490; text-transform: uppercase; letter-spacing: .07em; }
+        .cat-picker-close { background: none; border: none; cursor: pointer; color: #6b7490; font-size: 13px; line-height: 1; padding: 2px 5px; border-radius: 4px; transition: all .15s; }
+        .cat-picker-close:hover { color: #e8ecf4; background: rgba(255,255,255,0.08); }
+        .cat-picker-search {
+            width: 100%; padding: 8px 12px; background: rgba(0,0,0,0.2);
+            border: none; border-bottom: 1px solid rgba(255,255,255,0.07);
+            color: #e8ecf4; font-size: 12px; font-family: inherit; outline: none;
+        }
+        .cat-picker-search::placeholder { color: #6b7490; }
+        .cat-picker-grid {
+            display: grid; grid-template-columns: 1fr 1fr;
+            gap: 4px; padding: 6px; max-height: 256px; overflow-y: auto;
+        }
+        .cat-opt {
+            display: flex; align-items: center; gap: 5px;
+            padding: 7px 8px; border-radius: 8px; border: 1.5px solid transparent;
+            background: rgba(255,255,255,0.04); cursor: pointer;
+            font-size: 11px; color: #9aa3bc; text-align: left;
+            font-family: inherit; transition: all .14s ease;
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .cat-opt:hover { background: rgba(255,255,255,0.1); color: #e8ecf4; transform: translateY(-1px); }
+        .cat-opt.active { font-weight: 700; border-color: currentColor; }
+        .cat-opt.saving { opacity: .5; cursor: wait; }
+        .cat-opt-icon { font-size: 14px; flex-shrink: 0; }
+        .cat-opt-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+        .cat-opt-check { margin-left: auto; font-size: 10px; flex-shrink: 0; font-weight: 900; }
+        .cat-picker-empty { grid-column: 1/-1; text-align: center; color: #6b7490; font-size: 12px; padding: 12px; }
+        /* ── Toast ────────────────────────────────────────── */
+        .fin-toast {
+            position: fixed; bottom: 90px; right: 16px; z-index: 99999;
+            background: #1d2027; border: 1px solid rgba(255,255,255,0.12);
+            border-radius: 10px; padding: 10px 16px;
+            font-size: 13px; color: #e8ecf4;
+            display: flex; align-items: center; gap: 8px;
+            box-shadow: 0 8px 32px rgba(0,0,0,0.5);
+            animation: toastIn .25s ease;
+        }
+        @keyframes toastIn { from { transform: translateX(120%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+        .fin-toast.fadeout { animation: toastOut .3s ease forwards; }
+        @keyframes toastOut { to { transform: translateX(120%); opacity: 0; } }
+    </style>
+    <script id="tailwind-config">
+        tailwind.config = {
+            darkMode: "class",
+            theme: {
+                extend: {
+                    "colors": {
+                        "secondary": "#4edea3",
+                        "on-secondary": "#003824",
+                        "on-primary-container": "#00285d",
+                        "on-secondary-fixed-variant": "#005236",
+                        "on-surface-variant": "#c2c6d6",
+                        "tertiary-fixed-dim": "#ffb95f",
+                        "on-primary-fixed": "#001a42",
+                        "on-tertiary-fixed": "#2a1700",
+                        "on-secondary-fixed": "#002113",
+                        "surface-tint": "#adc6ff",
+                        "primary-container": "#4d8eff",
+                        "error": "#ffb4ab",
+                        "tertiary": "#ffb95f",
+                        "error-container": "#93000a",
+                        "on-tertiary-container": "#3e2400",
+                        "on-primary-fixed-variant": "#004395",
+                        "outline": "#8c909f",
+                        "on-background": "#e1e2ec",
+                        "outline-variant": "#424754",
+                        "primary": "#adc6ff",
+                        "inverse-primary": "#005ac2",
+                        "secondary-fixed-dim": "#4edea3",
+                        "surface-container-lowest": "#0b0e15",
+                        "surface-container-highest": "#32353c",
+                        "surface-container-low": "#191b23",
+                        "on-tertiary": "#472a00",
+                        "primary-fixed-dim": "#adc6ff",
+                        "tertiary-container": "#ca8100",
+                        "on-error-container": "#ffdad6",
+                        "on-tertiary-fixed-variant": "#653e00",
+                        "on-error": "#690005",
+                        "primary-fixed": "#d8e2ff",
+                        "surface": "#10131a",
+                        "surface-container-high": "#272a31",
+                        "on-surface": "#e1e2ec",
+                        "secondary-fixed": "#6ffbbe",
+                        "secondary-container": "#00a572",
+                        "surface-variant": "#32353c",
+                        "surface-dim": "#10131a",
+                        "inverse-surface": "#e1e2ec",
+                        "inverse-on-surface": "#2e3038",
+                        "tertiary-fixed": "#ffddb8",
+                        "background": "#10131a",
+                        "surface-bright": "#363941",
+                        "on-secondary-container": "#00311f",
+                        "surface-container": "#1d2027",
+                        "on-primary": "#002e6a"
+                    },
+                    "borderRadius": {
+                        "DEFAULT": "0.25rem",
+                        "lg": "0.5rem",
+                        "xl": "0.75rem",
+                        "full": "9999px"
+                    },
+                    "spacing": {
+                        "lg": "24px",
+                        "base": "4px",
+                        "md": "16px",
+                        "sm": "12px",
+                        "xs": "8px",
+                        "xl": "32px",
+                        "container-padding": "16px",
+                        "card-gap": "12px"
+                    },
+                    "fontSize": {
+                        "headline-md": ["20px", {"lineHeight": "28px", "fontWeight": "600"}],
+                        "label-sm": ["12px", {"lineHeight": "16px", "fontWeight": "500"}],
+                        "display-currency": ["40px", {"lineHeight": "48px", "letterSpacing": "-0.02em", "fontWeight": "700"}],
+                        "body-lg": ["16px", {"lineHeight": "24px", "fontWeight": "400"}],
+                        "body-md": ["14px", {"lineHeight": "20px", "fontWeight": "400"}],
+                        "label-caps": ["12px", {"lineHeight": "16px", "letterSpacing": "0.05em", "fontWeight": "600"}],
+                        "headline-lg": ["24px", {"lineHeight": "32px", "fontWeight": "600"}]
+                    }
+                },
+            },
+        }
+    </script>
+<style>
+    body {
+      min-height: max(884px, 100dvh);
+    }
+  </style>
+  </head>
+<body class="bg-background">
+    <div id="root"></div>
+
+    <!-- React and Libraries -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/history@5/umd/history.development.js"></script>
+    <script src="https://unpkg.com/react-router@6.3.0/umd/react-router.development.js"></script>
+    <script src="https://unpkg.com/react-router-dom@6.3.0/umd/react-router-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useCallback } = React;
+        const { createRoot } = ReactDOM;
+        const { MemoryRouter, Routes, Route, Link, useNavigate, useLocation } = ReactRouterDOM;
+
+        // --- Shared Components ---
+
+        const TopAppBar = () => (
+            <header className="fixed top-0 w-full z-50 bg-surface/60 backdrop-blur-xl border-b border-white/10 flex justify-between items-center px-container-padding h-16">
+                <Link to="/" className="flex items-center gap-xs active:scale-95 transition-transform">
+                    <span className="material-symbols-outlined text-primary">account_balance_wallet</span>
+                    <h1 className="text-headline-md font-bold text-primary">FinTrack</h1>
+                </Link>
+                <div className="flex items-center gap-md">
+                    <button className="material-symbols-outlined text-on-surface-variant hover:opacity-80 transition-opacity">search</button>
+                    <button className="material-symbols-outlined text-primary hover:opacity-80 transition-opacity">verified_user</button>
+                </div>
+            </header>
+        );
+
+        const BottomNavBar = () => {
+            const location = useLocation();
+            const isActive = (path) => location.pathname === path;
+
+            return (
+                <nav className="fixed bottom-0 w-full z-50 rounded-t-xl bg-surface/60 backdrop-blur-xl border-t border-white/10 shadow-[0_-15px_30px_rgba(173,198,255,0.05)] flex justify-around items-center h-20 pb-safe px-4">
+                    <Link to="/" className={`flex flex-col items-center justify-center transition-all duration-200 active:scale-90 ${isActive('/') ? 'text-primary' : 'text-on-surface-variant hover:text-primary/80'}`}>
+                        <span className="material-symbols-outlined" style={isActive('/') ? { fontVariationSettings: "'FILL' 1" } : {}}>dashboard</span>
+                        <span className="text-label-sm">Dashboard</span>
+                    </Link>
+                    <Link to="/upload" className={`flex flex-col items-center justify-center transition-all duration-200 active:scale-90 ${isActive('/upload') || isActive('/processing') ? 'text-primary' : 'text-on-surface-variant hover:text-primary/80'}`}>
+                        <span className="material-symbols-outlined" style={isActive('/upload') || isActive('/processing') ? { fontVariationSettings: "'FILL' 1" } : {}}>cloud_upload</span>
+                        <span className="text-label-sm">Upload</span>
+                    </Link>
+                    <Link to="/history" className={`flex flex-col items-center justify-center transition-all duration-200 active:scale-90 ${isActive('/history') ? 'text-primary' : 'text-on-surface-variant hover:text-primary/80'}`}>
+                        <span className="material-symbols-outlined" style={isActive('/history') ? { fontVariationSettings: "'FILL' 1" } : {}}>history</span>
+                        <span className="text-label-sm">History</span>
+                    </Link>
+                </nav>
+            );
+        };
+
+        // --- Screen 1: History ---
+        const fmt = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
+
+        const HistoryScreen = ({ onOpen }) => {
+            const [search, setSearch] = useState('');
+            const [statements, setStatements] = useState([]);
+            const [loading, setLoading] = useState(true);
+
+            useEffect(() => {
+                fetch('/api/statements')
+                    .then(r => r.json())
+                    .then(d => setStatements(d.statements || []))
+                    .catch(() => setStatements([]))
+                    .finally(() => setLoading(false));
+            }, []);
+
+            // Group by year
+            const byYear = {};
+            statements.forEach(s => {
+                const yr = (s.month || '').slice(0, 4) || 'Unknown';
+                if (!byYear[yr]) byYear[yr] = { spent: 0, income: 0 };
+                byYear[yr].spent += s.totalSpent || 0;
+                byYear[yr].income += s.totalIncome || 0;
+            });
+            const yearSummaries = Object.entries(byYear).sort((a,b) => b[0]-a[0]);
+
+            const filtered = statements.filter(s =>
+                (s.month||'').includes(search) ||
+                (s.bankName||'').toLowerCase().includes(search.toLowerCase())
+            );
+
+            const handleOpen = (stmt) => {
+                fetch(`/api/statements/${stmt.id}`)
+                    .then(r => r.json())
+                    .then(d => onOpen && onOpen(d.statement, stmt.id));
+            };
+
+            const handleDelete = async (e, id) => {
+                e.stopPropagation();
+                if (!confirm('Delete this statement?')) return;
+                await fetch(`/api/statements/${id}`, { method: 'DELETE' });
+                setStatements(prev => prev.filter(s => s.id !== id));
+            };
+
+            return (
+                <div className="pb-32 pt-24 px-container-padding max-w-5xl mx-auto w-full">
+                    <section className="mb-lg">
+                        <div className="relative glass-card rounded-xl px-md py-sm flex items-center gap-sm">
+                            <span className="material-symbols-outlined text-on-surface-variant">search</span>
+                            <input 
+                                className="bg-transparent border-none focus:ring-0 text-body-md w-full text-on-surface placeholder:text-on-surface-variant/50" 
+                                placeholder="Search by month, bank or year..." 
+                                type="text"
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                            />
+                            <button className="material-symbols-outlined text-on-surface-variant hover:text-primary transition-colors">tune</button>
+                        </div>
+                    </section>
+
+                    <section className="mb-xl">
+                        <h2 className="text-headline-md mb-md text-on-surface flex items-center gap-xs">
+                            <span className="material-symbols-outlined text-tertiary">analytics</span>
+                            Year Summary
+                        </h2>
+                        {loading ? <p className="text-on-surface-variant text-body-md">Loading...</p> : (
+                        <div className="flex gap-md overflow-x-auto pb-sm no-scrollbar">
+                            {yearSummaries.length === 0 && <p className="text-on-surface-variant text-body-md">No statements yet. Upload your first statement!</p>}
+                            {yearSummaries.map(([yr, data], i) => (
+                                <div key={yr} className={`glass-card min-w-[280px] p-md rounded-xl border-l-4 ${i===0?'border-l-primary':'border-l-on-surface-variant/30'} relative overflow-hidden`}>
+                                    <div className="absolute -right-4 -bottom-4 opacity-5">
+                                        <span className="material-symbols-outlined text-[120px]">calendar_today</span>
+                                    </div>
+                                    <p className="text-label-caps text-on-surface-variant uppercase mb-xs">Fiscal Year {yr}</p>
+                                    <p className={`text-headline-lg ${i===0?'text-primary':'text-on-surface'}`}>{fmt(data.spent)}</p>
+                                    <p className="text-label-sm text-on-surface-variant mt-xs">Income: {fmt(data.income)}</p>
+                                    <p className="text-label-sm text-secondary mt-xs">Saved: {fmt(data.income - data.spent)}</p>
+                                </div>
+                            ))}
+                        </div>
+                        )}
+                    </section>
+
+                    <section className="mb-xl">
+                        <div className="flex items-center justify-between mb-md">
+                            <h2 className="text-headline-md text-on-surface">Recent Statements</h2>
+                            <a
+                                href="/api/export"
+                                download
+                                className="flex items-center gap-xs text-label-sm text-on-surface-variant hover:text-primary transition-colors glass-card px-sm py-xs rounded-lg"
+                                title="Export all data as JSON"
+                            >
+                                <span className="material-symbols-outlined" style={{fontSize:16}}>download</span>
+                                Export JSON
+                            </a>
+                            <span className="text-label-sm text-on-surface-variant">{statements.length} total</span>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-card-gap">
+                            {filtered.sort((a,b)=>(b.month||'').localeCompare(a.month||'')).map(s => (
+                                <div key={s.id} onClick={() => handleOpen(s)} className="glass-card glass-card-hover p-md rounded-xl flex flex-col gap-sm group cursor-pointer active:scale-95 transition-transform">
+                                    <div className="flex justify-between items-start">
+                                        <div>
+                                            <p className="text-headline-md">{new Date((s.month||'2000-01')+'-01').toLocaleDateString('en-IN',{month:'long',year:'numeric'})}</p>
+                                            <p className="text-label-sm text-on-surface-variant">{s.bankName} • {s.transactionCount} txns</p>
+                                        </div>
+                                        <button onClick={e=>handleDelete(e,s.id)} className="text-on-surface-variant hover:text-error text-label-sm transition-colors">✕</button>
+                                    </div>
+                                    <div className="mt-base">
+                                        <p className="text-label-caps text-on-surface-variant">TOTAL SPENT</p>
+                                        <p className="text-headline-lg text-on-surface">{fmt(s.totalSpent)}</p>
+                                    </div>
+                                    <div className="flex items-center justify-between pt-sm border-t border-white/5">
+                                        <span className="text-label-sm text-secondary">Saved {fmt(s.savings)}</span>
+                                        <span className="material-symbols-outlined text-on-surface-variant group-hover:translate-x-1 transition-transform">chevron_right</span>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </section>
+                </div>
+            );
+        };
+
+        // --- Screen 2: Dashboard ---
+        const CAT_COLORS = ['#adc6ff','#4edea3','#ffb95f','#ffb4ab','#c084fc','#67e8f9','#fb923c','#f472b6','#a3e635','#38bdf8'];
+        const CAT_NAMES = ['Food & Dining','Investment','Shopping','Housing','Health','Medical','Education','Family','Transport','Utilities','Entertainment','Travel','EMI & Loans','Insurance','Income','ATM & Cash','Bank Charges','Credit Card Payment','Debt','Recharge','Personal Charges','Other'];
+        const CAT_BG = { 'Food & Dining':'rgba(249,115,22,.15)','Investment':'rgba(34,197,94,.15)','Shopping':'rgba(168,85,247,.15)','Housing':'rgba(6,182,212,.15)','Health':'rgba(244,63,94,.15)','Medical':'rgba(225,29,72,.15)','Education':'rgba(59,130,246,.15)','Family':'rgba(236,72,153,.15)','Transport':'rgba(245,158,11,.15)','Utilities':'rgba(16,185,129,.15)','Entertainment':'rgba(139,92,246,.15)','Travel':'rgba(14,165,233,.15)','EMI & Loans':'rgba(239,68,68,.15)','Insurance':'rgba(100,116,139,.15)','Income':'rgba(34,197,94,.15)','ATM & Cash':'rgba(148,163,184,.15)','Bank Charges':'rgba(100,116,139,.15)','Credit Card Payment':'rgba(239,68,68,.15)','Debt':'rgba(220,38,38,.15)','Recharge':'rgba(20,184,166,.15)','Personal Charges':'rgba(139,92,246,.15)','Other':'rgba(99,102,241,.15)' };
+        const CAT_COL = { 'Food & Dining':'#f97316','Investment':'#22c55e','Shopping':'#a855f7','Housing':'#06b6d4','Health':'#f43f5e','Medical':'#e11d48','Education':'#3b82f6','Family':'#ec4899','Transport':'#f59e0b','Utilities':'#10b981','Entertainment':'#8b5cf6','Travel':'#0ea5e9','EMI & Loans':'#ef4444','Insurance':'#64748b','Income':'#22c55e','ATM & Cash':'#94a3b8','Bank Charges':'#64748b','Credit Card Payment':'#ef4444','Debt':'#dc2626','Recharge':'#14b8a6','Personal Charges':'#8b5cf6','Other':'#6366f1' };
+
+        // ── Toast helper ──────────────────────────────────────────
+        let _toastTimeout = null;
+        function showToast(msg, icon='✅') {
+            const existing = document.getElementById('fin-toast');
+            if (existing) existing.remove();
+            clearTimeout(_toastTimeout);
+            const el = document.createElement('div');
+            el.id = 'fin-toast';
+            el.className = 'fin-toast';
+            el.innerHTML = `<span>${icon}</span><span>${msg}</span>`;
+            document.body.appendChild(el);
+            _toastTimeout = setTimeout(() => {
+                el.classList.add('fadeout');
+                setTimeout(() => el.remove(), 350);
+            }, 2500);
+        }
+
+        // ── CategoryPicker popover ────────────────────────────────
+        function CategoryPicker({ txn, statementId, onSaved, onClose, anchorRect }) {
+            const [search, setSearch] = useState('');
+            const [saving, setSaving] = useState(null);
+            const popRef = useRef(null);
+
+            useEffect(() => {
+                const handler = (e) => {
+                    if (popRef.current && !popRef.current.contains(e.target)) onClose();
+                };
+                document.addEventListener('mousedown', handler, true);
+                return () => document.removeEventListener('mousedown', handler, true);
+            }, [onClose]);
+
+            useEffect(() => {
+                const handler = (e) => { if (e.key === 'Escape') onClose(); };
+                document.addEventListener('keydown', handler);
+                return () => document.removeEventListener('keydown', handler);
+            }, [onClose]);
+
+            const visibleCats = CAT_NAMES.filter(c => !search || c.toLowerCase().includes(search.toLowerCase()));
+
+            const handleSelect = async (cat) => {
+                if (cat === txn.category || saving) return;
+                setSaving(cat);
+                try {
+                    const res = await fetch('/api/recategorize', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ statementId, transactionId: txn.id, category: cat })
+                    });
+                    if (res.ok) {
+                        onSaved(txn.id, cat);
+                        showToast(`Moved to ${cat} ${CAT_ICONS[cat] || ''}`);
+                        onClose();
+                    } else {
+                        showToast('Save failed', '❌');
+                    }
+                } catch { showToast('Save failed', '❌'); }
+                setSaving(null);
+            };
+
+            const posStyle = {
+                position: 'fixed',
+                top: anchorRect ? anchorRect.top : 100,
+                left: anchorRect ? anchorRect.left : 20,
+                zIndex: 99999,
+            };
+
+            return ReactDOM.createPortal(
+                <div className="cat-picker-popup" ref={popRef} style={posStyle}>
+                    <div className="cat-picker-header">
+                        <span className="cat-picker-title">Change Category</span>
+                        <button className="cat-picker-close" onClick={onClose}>✕</button>
+                    </div>
+                    <input
+                        className="cat-picker-search"
+                        placeholder="Search categories…"
+                        value={search}
+                        onChange={e => setSearch(e.target.value)}
+                        autoFocus
+                    />
+                    <div className="cat-picker-grid">
+                        {visibleCats.map(cat => {
+                            const isActive = cat === txn.category;
+                            const isSaving = saving === cat;
+                            return (
+                                <button
+                                    key={cat}
+                                    className={`cat-opt ${isActive ? 'active' : ''} ${isSaving ? 'saving' : ''}`}
+                                    style={isActive ? { background: CAT_BG[cat] || 'rgba(173,198,255,.12)', color: CAT_COL[cat] || '#adc6ff', borderColor: CAT_COL[cat] || '#adc6ff' } : {}}
+                                    onClick={() => handleSelect(cat)}
+                                    title={cat}
+                                >
+                                    <span className="cat-opt-icon">{isSaving ? '⏳' : (CAT_ICONS[cat] ? <span className="material-symbols-outlined" style={{fontSize:14}}>{CAT_ICONS[cat]}</span> : '📦')}</span>
+                                    <span className="cat-opt-name">{cat}</span>
+                                    {isActive && <span className="cat-opt-check">✓</span>}
+                                </button>
+                            );
+                        })}
+                        {visibleCats.length === 0 && <div className="cat-picker-empty">No match</div>}
+                    </div>
+                </div>
+                , document.body
+            );
+        }
+        const CAT_ICONS = { 'Food & Dining':'restaurant','Investment':'monitoring','Shopping':'shopping_bag','Housing':'home','Health':'fitness_center','Medical':'local_hospital','Education':'school','Family':'family_restroom','Transport':'directions_car','Utilities':'bolt','Entertainment':'movie','Travel':'flight','EMI & Loans':'credit_card','Insurance':'shield','Income':'payments','ATM & Cash':'atm','Bank Charges':'account_balance','Credit Card Payment':'credit_score','Debt':'trending_down','Recharge':'smartphone','Personal Charges':'person','Other':'category' };
+
+        const DashboardScreen = ({ statement, statementId, onBack }) => {
+            const [tab, setTab] = useState('overview');
+            const [search, setSearch] = useState('');
+            const [catFilter, setCatFilter] = useState('All');
+            const [typeFilter, setTypeFilter] = useState('All');
+            const [selectedCategory, setSelectedCategory] = useState(null);
+            const [editingTxnId, setEditingTxnId] = useState(null);
+            const [editingRect, setEditingRect] = useState(null);
+            const [localTxns, setLocalTxns] = useState(null);
+            const txns = localTxns || (statement && statement.transactions) || [];
+
+            // Sync when statement changes
+            useEffect(() => { setLocalTxns(null); setEditingTxnId(null); setEditingRect(null); }, [statement]);
+
+            const handleSaved = useCallback((txnId, newCat) => {
+                setLocalTxns(prev => (prev || (statement && statement.transactions) || []).map(t =>
+                    t.id === txnId ? { ...t, category: newCat } : t
+                ));
+            }, [statement]);
+            const s = (statement && statement.summary) || statement || {};
+            const catBreak = s.categoryBreakdown || {};
+            const totalSpent = s.totalSpent || 0;
+            const entries = Object.entries(catBreak).sort((a,b)=>b[1]-a[1]);
+
+            // Build SVG donut arcs
+            let offset = 0;
+            const arcs = entries.slice(0,6).map(([name, val], i) => {
+                const pct = totalSpent > 0 ? (val/totalSpent)*100 : 0;
+                const arc = { name, val, pct: pct.toFixed(1), offset, color: CAT_COLORS[i] };
+                offset += pct;
+                return arc;
+            });
+
+            const filtered = txns.filter(t => {
+                const matchSearch = !search || (t.description && t.description.toLowerCase().includes(search.toLowerCase()));
+                const matchCat  = catFilter === 'All'  || t.category === catFilter;
+                const matchType = typeFilter === 'All' || t.type === typeFilter;
+                return matchSearch && matchCat && matchType;
+            });
+            const toggleEdit = useCallback((id, e) => {
+                if (editingTxnId === id) {
+                    setEditingTxnId(null); setEditingRect(null);
+                } else {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    const vh = window.innerHeight;
+                    const cw = document.documentElement.clientWidth;
+                    const popH = 344, popW = 284;
+                    const top = (r.bottom + popH > vh) ? Math.max(4, r.top - popH) : r.bottom + 6;
+                    const left = Math.max(4, Math.min(r.left, cw - popW - 4));
+                    setEditingTxnId(id);
+                    setEditingRect({ top, left });
+                }
+            }, [editingTxnId]);
+            const closeEdit = useCallback(() => { setEditingTxnId(null); setEditingRect(null); }, []);
+
+            if (!statement) return (
+                <div className="pt-20 pb-28 px-container-padding flex flex-col items-center justify-center min-h-[60vh]">
+                    <span className="material-symbols-outlined text-[64px] text-on-surface-variant opacity-30">bar_chart</span>
+                    <p className="text-on-surface-variant mt-md">No statement open. Go to History to open one.</p>
+                </div>
+            );
+
+            return (
+                <div className="pt-20 pb-28 px-container-padding max-w-5xl mx-auto w-full">
+                    <div className="flex items-center gap-md mb-lg flex-wrap">
+                        <button onClick={onBack} className="material-symbols-outlined text-on-surface-variant hover:text-primary transition-colors">arrow_back</button>
+                        <div className="flex-1">
+                            <h1 className="text-headline-md">{new Date((s.month||'2000-01')+'-01').toLocaleDateString('en-IN',{month:'long',year:'numeric'})} — {s.bankName}</h1>
+                            <p className="text-label-sm text-on-surface-variant">{txns.length} transactions</p>
+                        </div>
+                    </div>
+
+                    <nav className="flex gap-xs mb-lg overflow-x-auto no-scrollbar">
+                        {['overview','transactions'].map(t=>(
+                            <button key={t} onClick={()=>setTab(t)} className={`glass-card px-md py-xs rounded-full text-label-caps transition-all ${tab===t?'bg-primary-container text-on-primary-container active-glow':'text-on-surface-variant hover:text-primary'}`}>{t.charAt(0).toUpperCase()+t.slice(1)}</button>
+                        ))}
+                    </nav>
+
+                    {tab === 'overview' && (<React.Fragment>
+                    <div className="grid grid-cols-2 md:grid-cols-4 gap-card-gap mb-lg">
+                        <div className="glass-card p-md rounded-xl col-span-2">
+                            <div className="flex justify-between items-start mb-xs">
+                                <span className="text-label-caps text-on-surface-variant">Total Spent</span>
+                                <span className="material-symbols-outlined text-error text-sm">trending_down</span>
+                            </div>
+                            <p className="text-display-sm font-bold">{fmt(s.totalSpent||0)}</p>
+                        </div>
+                        <div className="glass-card p-md rounded-xl">
+                            <span className="text-label-caps text-on-surface-variant block mb-xs">Savings Rate</span>
+                            <p className="text-headline-lg text-secondary font-bold">{s.savingsRate||0}%</p>
+                            <div className="mt-xs h-1.5 bg-white/10 rounded-full"><div className="h-full bg-secondary rounded-full" style={{width:`${s.savingsRate||0}%`}}></div></div>
+                        </div>
+                        <div className="glass-card p-md rounded-xl bg-secondary/10">
+                            <span className="text-label-caps text-secondary block mb-xs">Net Savings</span>
+                            <p className="text-headline-lg font-bold">{fmt(s.savings||0)}</p>
+                            <p className="text-label-sm text-on-surface-variant">Income: {fmt(s.totalIncome||0)}</p>
+                        </div>
+                    </div>
+
+                    {/* Pay Period / Salary Cycle Card */}
+                    {s.salaryDate && (
+                    <div className="glass-card p-lg rounded-xl mb-lg border border-primary/20" style={{background:'linear-gradient(135deg,rgba(99,102,241,0.08),rgba(16,19,26,0))'}}>
+                        <div className="flex items-center gap-sm mb-md">
+                            <span className="material-symbols-outlined text-primary">calendar_month</span>
+                            <h3 className="text-headline-md">Pay Period Analytics</h3>
+                            <span className="ml-auto text-label-sm text-on-surface-variant bg-white/5 px-sm py-xs rounded-full">Since {s.salaryDate}</span>
+                        </div>
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-md">
+                            <div>
+                                <p className="text-label-caps text-on-surface-variant mb-xs">Salary Received</p>
+                                <p className="text-headline-md font-bold text-secondary">{fmt(s.salaryAmount||0)}</p>
+                            </div>
+                            <div>
+                                <p className="text-label-caps text-on-surface-variant mb-xs">Spent Since</p>
+                                <p className="text-headline-md font-bold text-error">{fmt(s.spentSinceSalary||0)}</p>
+                            </div>
+                            <div>
+                                <p className="text-label-caps text-on-surface-variant mb-xs">Daily Burn</p>
+                                <p className="text-headline-md font-bold text-warning">{fmt(s.dailyBurnRate||0)}<span className="text-label-sm">/day</span></p>
+                                <p className="text-label-sm text-on-surface-variant">{s.daysIntoCycle} days in</p>
+                            </div>
+                            <div>
+                                <p className="text-label-caps text-on-surface-variant mb-xs">Remaining</p>
+                                <p className={`text-headline-md font-bold ${(s.remainingAfterSpend||0)>0?'text-secondary':'text-error'}`}>{fmt(Math.abs(s.remainingAfterSpend||0))}</p>
+                                <div className="mt-xs h-1.5 bg-white/10 rounded-full"><div className="h-full rounded-full" style={{width:`${Math.min(100,Math.round((s.spentSinceSalary||0)/(s.salaryAmount||1)*100))}%`,background:'linear-gradient(90deg,#4ade80,#f59e0b,#ef4444)'}}></div></div>
+                            </div>
+                        </div>
+                    </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-card-gap">
+                        <div className="glass-card p-lg rounded-xl md:col-span-1 flex flex-col items-center">
+                            <h3 className="text-headline-md w-full mb-lg">Spending by Category</h3>
+                            <div className="relative w-48 h-48">
+                                <svg className="w-full h-full transform -rotate-90" viewBox="0 0 36 36">
+                                    <circle cx="18" cy="18" fill="transparent" r="15.915" stroke="rgba(255,255,255,0.05)" strokeWidth="3"></circle>
+                                    {arcs.map((arc,i)=>(
+                                        <circle key={i} cx="18" cy="18" fill="transparent" r="15.915" stroke={arc.color} strokeDasharray={`${arc.pct} ${100-arc.pct}`} strokeDashoffset={-arc.offset} strokeWidth="3"></circle>
+                                    ))}
+                                </svg>
+                                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                                    <span className="text-label-sm text-on-surface-variant">Spent</span>
+                                    <span className="text-headline-lg">{fmt(totalSpent)}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div className="glass-card p-lg rounded-xl md:col-span-2">
+                            <h3 className="text-headline-md mb-lg">Category Breakdown</h3>
+                            <div className="space-y-xs max-h-64 overflow-y-auto no-scrollbar">
+                                {entries.map(([name,val],i)=>(
+                                    <CategoryItem key={name} label={name} amount={fmt(val)} percent={totalSpent>0?Math.round(val/totalSpent*100):0} color={CAT_COLORS[i%CAT_COLORS.length]} icon={CAT_ICONS[name]||'category'} active={selectedCategory===name} onClick={()=>setSelectedCategory(selectedCategory===name?null:name)} />
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* Category Drill-Down Panel */}
+                    {selectedCategory && (() => {
+                        const catTxns = txns.filter(t => t.category === selectedCategory);
+                        const catTotal = catTxns.reduce((s,t) => s + t.amount, 0);
+                        const catColor = CAT_COLORS[entries.findIndex(([n])=>n===selectedCategory) % CAT_COLORS.length];
+                        return (
+                        <div className="mt-lg glass-card rounded-xl overflow-hidden border" style={{borderColor: catColor+'44'}}>
+                            <div className="flex items-center justify-between px-lg py-md" style={{background: catColor+'18'}}>
+                                <div className="flex items-center gap-sm">
+                                    <span className="material-symbols-outlined" style={{color:catColor}}>{CAT_ICONS[selectedCategory]||'category'}</span>
+                                    <div>
+                                        <h4 className="text-headline-md">{selectedCategory}</h4>
+                                        <p className="text-label-sm text-on-surface-variant">{catTxns.length} transactions • {fmt(catTotal)}</p>
+                                    </div>
+                                </div>
+                                <button onClick={()=>setSelectedCategory(null)} className="material-symbols-outlined text-on-surface-variant hover:text-error transition-colors">close</button>
+                            </div>
+                            <div className="max-h-72 overflow-y-auto">
+                                {catTxns.sort((a,b)=>b.amount-a.amount).map(t=>(
+                                    <div key={t.id} className="flex items-center justify-between px-lg py-sm border-b border-white/5 hover:bg-white/5 transition-colors">
+                                        <div className="flex-1 min-w-0">
+                                            <p className="text-body-md truncate">{t.description}</p>
+                                            <p className="text-label-sm text-on-surface-variant">{t.date}</p>
+                                        </div>
+                                        <span className={`text-label-caps font-bold ml-md ${t.type==='credit'?'text-secondary':'text-error'}`}>
+                                            {t.type==='credit'?'+':'-'}{fmt(t.amount)}
+                                        </span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>);
+                    })()}
+                    </React.Fragment>)}
+
+                    {tab === 'transactions' && (
+                    <div>
+                        {/* Search + Filters */}
+                        <div className="flex flex-col gap-sm mb-md">
+                            <div className="relative glass-card rounded-xl px-md py-sm flex items-center gap-sm">
+                                <span className="material-symbols-outlined text-on-surface-variant">search</span>
+                                <input className="bg-transparent border-none focus:ring-0 text-body-md w-full text-on-surface placeholder:text-on-surface-variant/50" placeholder="Search transactions..." value={search} onChange={e=>setSearch(e.target.value)} />
+                                {search && <button onClick={()=>setSearch('')} className="material-symbols-outlined text-on-surface-variant hover:text-error text-[18px] transition-colors">close</button>}
+                            </div>
+                            <div className="flex gap-sm flex-wrap items-center">
+                                <div className="glass-card rounded-lg flex items-center px-sm py-xs gap-xs flex-1 min-w-[140px]">
+                                    <span className="material-symbols-outlined text-on-surface-variant" style={{fontSize:16}}>category</span>
+                                    <select
+                                        value={catFilter}
+                                        onChange={e=>setCatFilter(e.target.value)}
+                                        className="bg-transparent border-none focus:ring-0 text-label-sm text-on-surface w-full appearance-none cursor-pointer"
+                                    >
+                                        <option value="All" className="bg-surface-container">All Categories</option>
+                                        {CAT_NAMES.map(c => <option key={c} className="bg-surface-container">{c}</option>)}
+                                    </select>
+                                </div>
+                                <div className="glass-card rounded-lg flex items-center px-sm py-xs gap-xs">
+                                    <span className="material-symbols-outlined text-on-surface-variant" style={{fontSize:16}}>swap_vert</span>
+                                    <select
+                                        value={typeFilter}
+                                        onChange={e=>setTypeFilter(e.target.value)}
+                                        className="bg-transparent border-none focus:ring-0 text-label-sm text-on-surface appearance-none cursor-pointer"
+                                    >
+                                        <option value="All" className="bg-surface-container">All Types</option>
+                                        <option value="debit" className="bg-surface-container">Debit</option>
+                                        <option value="credit" className="bg-surface-container">Credit</option>
+                                    </select>
+                                </div>
+                                <span className="text-label-sm text-on-surface-variant ml-auto">{filtered.length} results</span>
+                            </div>
+                        </div>
+                        <div className="glass-card rounded-xl overflow-hidden">
+                            <table className="w-full text-body-md" style={{tableLayout:'fixed'}}>
+                                <colgroup>
+                                    <col style={{width:'13%'}} />
+                                    <col style={{width:'35%'}} />
+                                    <col style={{width:'22%'}} />
+                                    <col style={{width:'15%'}} />
+                                    <col style={{width:'15%'}} className="hidden md:table-column" />
+                                </colgroup>
+                                <thead><tr className="border-b border-white/5">
+                                    <th className="p-md text-left text-label-caps text-on-surface-variant">Date</th>
+                                    <th className="p-md text-left text-label-caps text-on-surface-variant">Description</th>
+                                    <th className="p-md text-left text-label-caps text-on-surface-variant">Category</th>
+                                    <th className="p-md text-right text-label-caps text-on-surface-variant">Amount</th>
+                                    <th className="p-md text-left text-label-caps text-on-surface-variant hidden md:table-cell">AI Confidence</th>
+                                </tr></thead>
+                                <tbody>
+                                    {filtered.slice(0,150).map(t => {
+                                        const col = CAT_COL[t.category] || '#adc6ff';
+                                        const bg  = CAT_BG[t.category]  || 'rgba(173,198,255,.1)';
+                                        const icon = CAT_ICONS[t.category] || 'category';
+                                        const isEditing = editingTxnId === t.id;
+                                        const conf = t.confidence != null ? Math.round(t.confidence * 100) : null;
+                                        const confColor = conf >= 80 ? '#4edea3' : conf >= 50 ? '#ffb95f' : '#ffb4ab';
+                                        return (
+                                        <tr key={t.id} className="border-b border-white/5 hover:bg-white/5 transition-colors">
+                                            <td className="p-md text-on-surface-variant whitespace-nowrap text-label-sm">{t.date}</td>
+                                            <td className="p-md" style={{overflow:'hidden'}}>
+                                                <div style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',color:'var(--on-surface)'}}>{t.description}</div>
+                                                {t.aiReason && <div style={{fontSize:10,color:'#6b7490',marginTop:2,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{t.aiReason}</div>}
+                                            </td>
+                                            <td className="p-md" style={{position:'relative'}}>
+                                                <div className="cat-picker-wrap">
+                                                    <button
+                                                        className={`cat-badge-btn ${isEditing ? 'open' : ''}`}
+                                                        style={{ background: bg, color: col }}
+                                                        onClick={(e) => toggleEdit(t.id, e)}
+                                                        title="Click to change category"
+                                                    >
+                                                        <span className="material-symbols-outlined" style={{fontSize:13,lineHeight:1}}>{icon}</span>
+                                                        {t.category || 'Other'}
+                                                        <span className="cat-badge-arrow">▾</span>
+                                                    </button>
+                                                    {isEditing && (
+                                                        <CategoryPicker
+                                                            txn={t}
+                                                            statementId={statementId}
+                                                            onSaved={handleSaved}
+                                                            onClose={closeEdit}
+                                                            anchorRect={editingRect}
+                                                        />
+                                                    )}
+                                                </div>
+                                            </td>
+                                            <td className={`p-md text-right font-bold whitespace-nowrap ${t.type==='credit'?'text-secondary':'text-error'}`}>{t.type==='credit'?'+':'-'}{fmt(t.amount)}</td>
+                                            <td className="p-md hidden md:table-cell" style={{minWidth:90}}>
+                                                {conf != null && (
+                                                    <div style={{display:'flex',alignItems:'center',gap:6}}>
+                                                        <div style={{flex:1,height:4,background:'rgba(255,255,255,0.07)',borderRadius:99,overflow:'hidden'}}>
+                                                            <div style={{height:'100%',width:`${conf}%`,background:confColor,borderRadius:99,transition:'width .6s ease'}}></div>
+                                                        </div>
+                                                        <span style={{fontSize:10,color:'#6b7490',minWidth:28,textAlign:'right'}}>{conf}%</span>
+                                                    </div>
+                                                )}
+                                            </td>
+                                        </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    )}
+                </div>
+            );
+        };
+
+        const CategoryItem = ({ label, amount, percent, color, icon, onClick, active }) => (
+            <div className={`space-y-xs cursor-pointer rounded-lg p-xs transition-all ${active ? 'bg-white/10' : 'hover:bg-white/5'}`} onClick={onClick}>
+                <div className="flex justify-between items-end">
+                    <div className="flex items-center gap-sm">
+                        <span className="material-symbols-outlined text-on-surface-variant">{icon}</span>
+                        <span className="text-body-md">{label}</span>
+                    </div>
+                    <span className="text-label-sm text-on-surface">{amount} <span className="text-on-surface-variant text-[10px] ml-1">{percent}%</span></span>
+                </div>
+                <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden">
+                    <div className="h-full transition-all duration-700" style={{ width: `${percent}%`, background: color }}></div>
+                </div>
+            </div>
+        );
+
+
+
+        // --- Screen 3: Processing ---
+        const ProcessingScreen = () => {
+            const [progress, setProgress] = useState(50);
+            const navigate = useNavigate();
+
+            useEffect(() => {
+                const interval = setInterval(() => {
+                    setProgress(prev => {
+                        if (prev >= 100) {
+                            clearInterval(interval);
+                            setTimeout(() => navigate('/'), 1000);
+                            return 100;
+                        }
+                        return prev + Math.random() * 5;
+                    });
+                }, 800);
+                return () => clearInterval(interval);
+            }, [navigate]);
+
+            return (
+                <div className="flex-grow flex flex-col items-center justify-center px-container-padding pt-16 pb-24">
+                    <div className="text-center mb-xl w-full max-w-md">
+                        <h1 className="text-headline-lg mb-xs">Processing Data</h1>
+                        <p className="text-on-surface-variant">Categorizing 124 transactions...</p>
+                    </div>
+                    <div className="glass-card w-full max-w-md rounded-xl p-lg relative overflow-hidden">
+                        <div className="shimmer absolute inset-0 pointer-events-none opacity-30"></div>
+                        <div className="relative z-10 flex flex-col gap-lg">
+                            <div className="relative h-1 bg-surface-container-highest rounded-full overflow-hidden">
+                                <div className="progress-line absolute top-0 left-0 h-full bg-primary" style={{ width: `${progress}%` }}></div>
+                            </div>
+                            <div className="flex flex-col gap-md">
+                                <StepItem label="Uploading" sub="Securely encrypted transfer" done={progress > 30} />
+                                <StepItem label="Parsing" sub="Extracting raw ledger data" done={progress > 60} />
+                                <StepItem label="AI Categorizing" sub="Applying machine learning models" active={progress <= 95 && progress > 60} done={progress > 95} percent={Math.floor(progress)} />
+                                <StepItem label="Done" sub="Ready for review" done={progress >= 100} />
+                            </div>
+                        </div>
+                    </div>
+                    <button onClick={() => navigate('/upload')} className="mt-xl text-on-surface-variant hover:text-error transition-colors text-label-caps flex items-center gap-xs">
+                        <span className="material-symbols-outlined text-[16px]">close</span>
+                        Cancel Processing
+                    </button>
+                </div>
+            );
+        };
+
+        const StepItem = ({ label, sub, done, active, percent }) => (
+            <div className={`flex items-center gap-md transition-all duration-500 ${done ? 'opacity-100' : (active ? 'opacity-100' : 'opacity-40')}`}>
+                <div className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all ${done ? 'bg-secondary/20 text-secondary border-secondary/30' : (active ? 'bg-primary pulse-glow border-primary/50 text-on-primary' : 'bg-surface-container-highest border-outline-variant')}`}>
+                    <span className="material-symbols-outlined text-[18px]">
+                        {done ? 'check' : (active ? 'sync' : 'done_all')}
+                    </span>
+                </div>
+                <div className="flex flex-col">
+                    <span className={`text-label-caps ${done ? 'text-secondary' : (active ? 'text-primary' : '')}`}>{label}</span>
+                    <span className="text-body-md text-on-surface-variant">{sub}</span>
+                </div>
+                {active && <div className="ml-auto"><span className="text-label-sm text-primary px-xs py-1 bg-primary/10 rounded-full border border-primary/20">{percent}%</span></div>}
+            </div>
+        );
+
+        // --- Screen 4: Upload ---
+        const BANKS = ['HDFC Bank','SBI','ICICI Bank','Axis Bank','Kotak Bank','IndusInd Bank','Other'];
+        const UploadScreen = ({ onDone }) => {
+            const [selectedFile, setSelectedFile] = useState(null);
+            const [bank, setBank] = useState('HDFC Bank');
+            const [month, setMonth] = useState(new Date().toISOString().slice(0,7));
+            const [uploading, setUploading] = useState(false);
+            const [step, setStep] = useState('');
+            const [error, setError] = useState(null);
+            const navigate = useNavigate();
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                if (!selectedFile) return;
+                setUploading(true); setError(null); setStep('uploading');
+                const form = new FormData();
+                form.append('statement', selectedFile);
+                form.append('bank', bank);
+                form.append('month', month);
+                try {
+                    setStep('parsing');
+                    const res = await fetch('/api/parse', { method: 'POST', body: form });
+                    const data = await res.json();
+                    if (data.success) { onDone && onDone(data); navigate('/'); }
+                    else { setError(data.error || 'Parse failed'); }
+                } catch(err) { setError(err.message); }
+                finally { setUploading(false); setStep(''); }
+            };
+
+            return (
+                <div className="flex-grow pt-20 pb-24 px-container-padding max-w-md mx-auto w-full flex flex-col gap-lg overflow-y-auto">
+                    <section className="mt-4">
+                        <h2 className="text-headline-lg text-on-surface mb-xs">Analyze Finances</h2>
+                        <p className="text-body-md text-on-surface-variant">Upload your bank statement to get AI-powered insights with GitHub Copilot.</p>
+                    </section>
+                    {error && <div className="glass-card p-md rounded-xl border border-error/30 text-error text-label-sm">⚠️ {error}</div>}
+                    <form className="flex flex-col gap-card-gap" onSubmit={handleSubmit}>
+                        <div className="flex gap-card-gap">
+                            <div className="glass-card rounded-lg flex items-center px-md py-sm flex-1">
+                                <input type="month" value={month} onChange={e=>setMonth(e.target.value)} className="bg-transparent border-none focus:ring-0 w-full text-body-md text-on-surface" />
+                            </div>
+                        </div>
+                        <div className={`glass-card rounded-xl p-xl flex flex-col items-center justify-center border-dashed border-2 transition-all cursor-pointer group active:scale-[0.98] relative ${selectedFile ? 'border-primary' : 'border-primary/20 hover:border-primary/50'}`}
+                            onClick={() => document.getElementById('fileInput').click()}>
+                            <div className="absolute top-4 right-4 flex items-center gap-xs bg-primary/10 px-sm py-1 rounded-full border border-primary/20">
+                                <span className="material-symbols-outlined text-primary text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }}>auto_awesome</span>
+                                <span className="text-label-caps text-primary uppercase">Copilot AI</span>
+                            </div>
+                            <div className="w-16 h-16 rounded-full bg-primary/10 flex items-center justify-center mb-md group-hover:bg-primary/20 transition-colors">
+                                <span className="material-symbols-outlined text-primary text-4xl">cloud_upload</span>
+                            </div>
+                            <p className="text-headline-md text-on-surface text-center">{selectedFile ? 'File Selected' : 'Tap to Upload'}</p>
+                            <p className="text-label-sm text-on-surface-variant mt-xs text-center">{selectedFile ? selectedFile.name : 'PDF or CSV • HDFC, SBI, ICICI, Axis...'}</p>
+                            <input type="file" id="fileInput" className="hidden" accept=".pdf,.csv,.xls,.xlsx" onChange={(e)=>setSelectedFile(e.target.files[0])} />
+                        </div>
+                        {uploading && (
+                            <div className="glass-card p-md rounded-xl">
+                                {['Uploading','Parsing transactions','AI Categorizing with Copilot...','Done'].map((s,i)=>(
+                                    <div key={i} className="flex items-center gap-sm mb-sm">
+                                        <div className="w-5 h-5 rounded-full bg-primary/20 flex items-center justify-center text-[10px] text-primary">{i+1}</div>
+                                        <span className="text-label-sm text-on-surface-variant">{s}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                        <button disabled={!selectedFile||uploading} className={`text-on-primary-container text-headline-md py-md rounded-xl mt-md transition-all active:scale-95 shadow-[0_0_20px_rgba(77,142,255,0.3)] ${uploading||!selectedFile ? 'opacity-50 cursor-not-allowed bg-primary-container' : 'bg-primary-container'}`} type="submit">
+                            {uploading ? 'Analyzing with Copilot AI...' : 'Upload & Analyze'}
+                        </button>
+                        <div className="glass-card p-md rounded-xl flex gap-md items-start">
+                            <span className="material-symbols-outlined text-secondary" style={{ fontVariationSettings: "'FILL' 1" }}>lock</span>
+                            <div>
+                                <p className="text-label-caps text-secondary mb-1">Local-First Privacy</p>
+                                <p className="text-label-sm text-on-surface-variant">Data stays on your device. GitHub Copilot categorizes transactions via your local Copilot CLI subscription.</p>
+                            </div>
+                        </div>
+                    </form>
+                </div>
+            );
+        };
+
+        // --- Main App Wrapper ---
+        const App = () => {
+            const [currentStatement, setCurrentStatement] = useState(null);
+            const [currentStmtId, setCurrentStmtId] = useState(null);
+            const navigate = useNavigate ? undefined : undefined; // placeholder
+
+            const handleUploadDone = (data) => {
+                setCurrentStatement(data);
+                setCurrentStmtId(data.statementId);
+            };
+            const handleOpenFromHistory = (stmt, id) => {
+                setCurrentStatement(stmt);
+                setCurrentStmtId(id);
+            };
+
+            return (
+                <MemoryRouter>
+                    <div className="min-h-screen flex flex-col">
+                        <TopAppBar />
+                        <main className="flex-grow">
+                            <Routes>
+                                <Route path="/" element={<DashboardScreen statement={currentStatement} statementId={currentStmtId} onBack={()=>window.history.back()} />} />
+                                <Route path="/upload" element={<UploadScreen onDone={handleUploadDone} />} />
+                                <Route path="/history" element={<HistoryScreen onOpen={handleOpenFromHistory} />} />
+                                <Route path="/processing" element={<ProcessingScreen />} />
+                            </Routes>
+                        </main>
+                        
+                        {/* FAB only on Dashboard */}
+                        <Routes>
+                            <Route path="/" element={
+                                <Link to="/upload" className="fixed bottom-24 right-6 w-14 h-14 rounded-2xl bg-primary text-on-primary flex items-center justify-center shadow-lg active:scale-90 transition-all duration-200 z-50">
+                                    <span className="material-symbols-outlined text-[28px]">add</span>
+                                </Link>
+                            } />
+                            <Route path="/history" element={
+                                <Link to="/upload" className="fixed right-6 bottom-28 w-14 h-14 bg-primary text-on-primary rounded-full fab-glow flex items-center justify-center z-50 active:scale-90 transition-transform">
+                                    <span className="material-symbols-outlined text-[32px]">cloud_upload</span>
+                                </Link>
+                            } />
+                        </Routes>
+
+                        <BottomNavBar />
+                    </div>
+                </MemoryRouter>
+            );
+        };
+
+        const root = createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>

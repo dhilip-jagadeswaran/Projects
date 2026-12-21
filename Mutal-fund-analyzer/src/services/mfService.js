@@ -1,78 +1,63 @@
 /**
- * FundaMetrix API Service — Browser-Direct Mode
- * Calls mfapi.in with multi-proxy fallback for CORS/502 resilience.
+ * FundaMetrix API Service — Proxy Mode
+ * Routes all requests through the local proxy server (localhost:3002 via Vite /api proxy),
+ * which provides AMFI-sourced NAV data, server-side metric computation, caching, and rate limiting.
  */
 
-// Ordered list of URL builders to try for mfapi.in requests
-const MFAPI_URLS = [
-  path => `https://api.mfapi.in${path}`,
-  path => `https://corsproxy.io/?url=${encodeURIComponent('https://api.mfapi.in' + path)}`,
-  path => `https://api.allorigins.win/raw?url=${encodeURIComponent('https://api.mfapi.in' + path)}`,
-];
+const API_BASE = '/api';
 
-async function mfapiFetch(path) {
-  let lastErr;
-  for (const urlFn of MFAPI_URLS) {
-    try {
-      const res = await fetch(urlFn(path), { signal: AbortSignal.timeout(12000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return await res.json();
-    } catch (e) {
-      lastErr = e;
-      console.warn(`[mfapi] ${urlFn(path).slice(0,60)} failed:`, e.message);
-    }
-  }
-  throw new Error(`All mfapi endpoints failed: ${lastErr?.message}`);
+async function apiFetch(path, opts = {}) {
+  const res = await fetch(`${API_BASE}${path}`, { signal: AbortSignal.timeout(20000), ...opts });
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${path}`);
+  const json = await res.json();
+  if (!json.success) throw new Error(json.error || `API error for ${path}`);
+  return json;
 }
-const CACHE_TTL  = 24 * 60 * 60 * 1000;
 
-let _schemesCache     = null;
-let _schemesCacheTime = 0;
-const _detailCache    = new Map();
-
-// ── Category name → scheme name keywords ─────────────────────────────────────
+// ── Category name → AMFI category keyword mappings ───────────────────────────
+// These match the sub-category text in AMFI's NAVAll.txt after the last " - "
 const CATEGORY_PATTERNS = {
-  'Large Cap Fund':                    ['large cap', 'largecap'],
-  'Mid Cap Fund':                      ['mid cap', 'midcap'],
-  'Small Cap Fund':                    ['small cap', 'smallcap'],
-  'Large & Mid Cap Fund':              ['large & mid', 'large and mid', 'large mid'],
-  'Multi Cap Fund':                    ['multi cap', 'multicap'],
-  'Flexi Cap Fund':                    ['flexi cap', 'flexicap'],
-  'Dividend Yield Fund':               ['dividend yield'],
-  'Value Fund':                        ['value fund', 'contra fund'],
-  'Focused Fund':                      ['focused fund', 'focused equity'],
-  'Sectoral / Thematic':               ['sectoral', 'thematic'],
-  'ELSS (Tax Saver)':                  ['elss', 'tax saver', 'tax saving'],
-  'Retirement Fund':                   ['retirement'],
-  "Children's Fund":                   ['children', "child's gift"],
-  'Overnight Fund':                    ['overnight'],
-  'Liquid Fund':                       ['liquid fund'],
-  'Ultra Short Duration Fund':         ['ultra short'],
-  'Low Duration Fund':                 ['low duration'],
-  'Money Market Fund':                 ['money market'],
-  'Short Duration Fund':               ['short duration'],
-  'Medium Duration Fund':              ['medium duration'],
-  'Medium to Long Duration Fund':      ['medium to long'],
-  'Long Duration Fund':                ['long duration'],
-  'Dynamic Bond Fund':                 ['dynamic bond'],
-  'Corporate Bond Fund':               ['corporate bond'],
-  'Credit Risk Fund':                  ['credit risk'],
-  'Banking and PSU Fund':              ['banking and psu', 'banking & psu'],
-  'Gilt Fund':                         ['gilt fund'],
-  'Gilt (10-Year Constant Duration)':  ['10 year', 'constant duration'],
-  'Floater Fund':                      ['floater'],
-  'Conservative Hybrid Fund':          ['conservative hybrid'],
-  'Balanced Hybrid Fund':              ['balanced hybrid'],
-  'Aggressive Hybrid Fund':            ['aggressive hybrid'],
-  'Dynamic Asset Allocation (BAF)':    ['dynamic asset allocation', 'balanced advantage'],
-  'Multi Asset Allocation':            ['multi asset'],
-  'Arbitrage Fund':                    ['arbitrage'],
-  'Equity Savings Fund':               ['equity savings'],
-  'Index Funds':                       ['index fund', 'nifty 50 index', 'sensex index', 'nifty next 50'],
-  'Gold ETF':                          ['gold etf'],
-  'FoF Overseas (International)':      ['overseas fund', 'international fund', 'us equity', 'global', 'nasdaq', 's&p 500'],
-  'FoF (Domestic)':                    ['fund of fund', 'fof domestic'],
-  'FoF (Overseas)':                    ['fof overseas', 'feeder fund'],
+  'Large Cap Fund':                    'large cap fund',
+  'Mid Cap Fund':                      'mid cap fund',
+  'Small Cap Fund':                    'small cap fund',
+  'Large & Mid Cap Fund':              'large & mid cap fund',
+  'Multi Cap Fund':                    'multi cap fund',
+  'Flexi Cap Fund':                    'flexi cap fund',
+  'Dividend Yield Fund':               'dividend yield fund',
+  'Value Fund':                        'value fund',
+  'Focused Fund':                      'focused fund',
+  'Sectoral / Thematic':               'sectoral/ thematic',
+  'ELSS (Tax Saver)':                  'elss',
+  'Retirement Fund':                   'retirement fund',
+  "Children's Fund":                   "children's fund",
+  'Overnight Fund':                    'overnight fund',
+  'Liquid Fund':                       'liquid fund',
+  'Ultra Short Duration Fund':         'ultra short duration fund',
+  'Low Duration Fund':                 'low duration fund',
+  'Money Market Fund':                 'money market fund',
+  'Short Duration Fund':               'short duration fund',
+  'Medium Duration Fund':              'medium duration fund',
+  'Medium to Long Duration Fund':      'medium to long duration fund',
+  'Long Duration Fund':                'long duration fund',
+  'Dynamic Bond Fund':                 'dynamic bond fund',
+  'Corporate Bond Fund':               'corporate bond fund',
+  'Credit Risk Fund':                  'credit risk fund',
+  'Banking and PSU Fund':              'banking and psu fund',
+  'Gilt Fund':                         'gilt fund',
+  'Gilt (10-Year Constant Duration)':  '10 year constant duration',
+  'Floater Fund':                      'floater fund',
+  'Conservative Hybrid Fund':          'conservative hybrid fund',
+  'Balanced Hybrid Fund':              'balanced hybrid fund',
+  'Aggressive Hybrid Fund':            'aggressive hybrid fund',
+  'Dynamic Asset Allocation (BAF)':    'dynamic asset allocation',
+  'Multi Asset Allocation':            'multi asset allocation fund',
+  'Arbitrage Fund':                    'arbitrage fund',
+  'Equity Savings Fund':               'equity savings fund',
+  'Index Funds':                       'index fund',
+  'Gold ETF':                          'gold etf',
+  'FoF Overseas (International)':      'overseas fund of funds',
+  'FoF (Domestic)':                    'domestic fund of funds',
+  'FoF (Overseas)':                    'overseas fund of funds',
 };
 
 const KNOWN_AMCS = [
@@ -91,7 +76,7 @@ function extractAMC(schemeName) {
   return schemeName.split(' ')[0] || '';
 }
 
-// ── Metric Computation ────────────────────────────────────────────────────────
+// ── Metric Computation (client-side fallback) ─────────────────────────────────
 function _parseDate(s) {
   if (!s) return new Date();
   const p = s.split('-');
@@ -159,69 +144,78 @@ export function computeMetrics(navData) {
 }
 
 // ── Public API ────────────────────────────────────────────────────────────────
+
 export async function getAllSchemes() {
-  if (_schemesCache && Date.now()-_schemesCacheTime < CACHE_TTL) return _schemesCache;
-  _schemesCache = await mfapiFetch('/mf');
-  _schemesCacheTime = Date.now();
-  return _schemesCache;
+  const json = await apiFetch('/schemes');
+  return json.data || [];
 }
 
-export async function searchSchemes(query, _opts={}) {
+export async function searchSchemes(query) {
   if (!query || query.length < 2) return [];
-  const all = await getAllSchemes();
-  const q = query.toLowerCase().replace(/[^a-z0-9]/g,'');
-  return all.filter(s=>s.schemeName.toLowerCase().replace(/[^a-z0-9]/g,'').includes(q)).slice(0,50);
+  const json = await apiFetch(`/search?q=${encodeURIComponent(query)}`);
+  return json.data || [];
 }
 
 export async function getSchemeDetails(schemeCode) {
-  const key = String(schemeCode);
-  if (_detailCache.has(key)) return _detailCache.get(key);
-  const raw = await mfapiFetch(`/mf/${schemeCode}`);
-  const result = { meta: raw.meta||{}, data: raw.data||[], metrics: computeMetrics(raw.data||[]) };
-  _detailCache.set(key, result);
-  return result;
+  const json = await apiFetch(`/scheme/${schemeCode}`);
+  const result = json.data;
+  // Proxy already computes metrics server-side; fall back to client-side if absent
+  if (!result.metrics || Object.keys(result.metrics).length === 0) {
+    result.metrics = computeMetrics(result.data || []);
+  }
+  return {
+    meta: result.meta || {},
+    data: result.data || [],
+    metrics: result.metrics || {},
+    growwInfo: result.growwInfo || null,
+  };
 }
 
 export async function getSchemeNAV(schemeCode) {
   const d = await getSchemeDetails(schemeCode);
   const latest = d.data?.[0];
-  return { nav: latest ? parseFloat(latest.nav) : 0, date: latest?.date||'', meta: d.meta||{} };
+  return { nav: latest ? parseFloat(latest.nav) : 0, date: latest?.date || '', meta: d.meta || {} };
 }
 
 export async function batchCompare(codes) {
   if (!codes?.length) return [];
-  const results = await Promise.allSettled(
-    codes.map(code => getSchemeDetails(code).then(d => ({
-      schemeCode: parseInt(code),
-      schemeName: d.meta?.scheme_name||'',
-      ...d,
-    })))
-  );
-  return results.filter(r=>r.status==='fulfilled').map(r=>r.value);
+  const json = await apiFetch(`/compare?codes=${codes.join(',')}`);
+  return (json.data || []).map(item => ({
+    schemeCode: item.meta?.scheme_code || 0,
+    schemeName: item.meta?.scheme_name || '',
+    meta: item.meta || {},
+    data: item.data || [],
+    metrics: item.metrics || computeMetrics(item.data || []),
+    growwInfo: item.growwInfo || null,
+  }));
 }
 
 export async function getCategoryFunds(categoryName) {
   if (!categoryName) return [];
-  const all = await getAllSchemes();
 
-  // Get patterns for this category name
-  const patterns = CATEGORY_PATTERNS[categoryName] || [categoryName.toLowerCase()];
+  // Map our display name to AMFI category keyword
+  const categoryQuery = CATEGORY_PATTERNS[categoryName] || categoryName.toLowerCase();
 
-  return all
-    .filter(s => {
-      const name = s.schemeName.toLowerCase();
-      return patterns.some(p => name.includes(p));
-    })
-    .map(s => ({
-      ...s,
-      amc: extractAMC(s.schemeName),
-      category: categoryName,
-      nav: 0,
-    }))
-    .slice(0, 500);
+  const json = await apiFetch(`/category-funds?category=${encodeURIComponent(categoryQuery)}`);
+  const funds = json.data || [];
+
+  return funds.map(s => ({
+    ...s,
+    schemeCode: parseInt(s.schemeCode),
+    amc: s.amc || extractAMC(s.schemeName),
+    category: categoryName,
+    nav: s.nav || 0,
+  }));
 }
 
-export async function getAMFINAV()         { return {}; }
-export async function getSchemeInfo()      { return null; }
-export async function getMarketPE()        { return null; }
-export async function checkHealth()        { return { status:'ok', mode:'browser-direct' }; }
+export async function getAMFINAV()  { return {}; }
+export async function getSchemeInfo() { return null; }
+export async function getMarketPE() { return null; }
+export async function checkHealth() {
+  try {
+    const json = await apiFetch('/health');
+    return json;
+  } catch {
+    return { status: 'error' };
+  }
+}

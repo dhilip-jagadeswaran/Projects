@@ -32,8 +32,8 @@ services:
       - uploads_data:/app/data/uploads
       - ./credentials:/app/secrets:ro
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')"]
-      interval: 30s
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/health || python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health')\""]
+      interval: 15s
       timeout: 5s
       retries: 3
 

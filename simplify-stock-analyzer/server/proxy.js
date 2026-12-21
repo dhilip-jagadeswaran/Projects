@@ -592,6 +592,258 @@ function normalizeLtp(raw, sym) {
 }
 
 
+// ─── BSE + Yahoo fundamentals helpers ───────────────────────────────────
+function _fmtMarketCapCr(raw) {
+    if (!raw) return null;
+    const cr = raw / 1e7;
+    if (cr >= 1e5) return `₹${(cr / 1e5).toFixed(2)}L Cr`;
+    return `₹${Math.round(cr).toLocaleString('en-IN')}Cr`;
+}
+
+// BSE equity list — cached in memory (maps NSE symbol → BSE scrip code)
+let _bseScripMap = null; // { 'ITC': '500875', ... }
+let _bseScripMapExpiry = 0;
+
+async function getBseScripCode(nseSymbol) {
+    if (!_bseScripMap || Date.now() > _bseScripMapExpiry) {
+        try {
+            const r = await fetch(
+                'https://api.bseindia.com/BseIndiaAPI/api/ListofScripData/w?Group=&Scripcode=&industry=&segment=Equity&status=Active&scripname=',
+                { headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.bseindia.com/' }, signal: AbortSignal.timeout(15000) }
+            );
+            if (r.ok) {
+                const j = await r.json();
+                const list = j?.Table || (Array.isArray(j) ? j : []);
+                _bseScripMap = {};
+                for (const s of list) {
+                    if (s.scrip_id && s.SCRIP_CD) _bseScripMap[s.scrip_id.toUpperCase()] = s.SCRIP_CD;
+                }
+                _bseScripMapExpiry = Date.now() + 24 * 60 * 60 * 1000; // 24h
+                console.log(`[bse-map] Loaded ${Object.keys(_bseScripMap).length} BSE scrip codes`);
+            }
+        } catch (e) { console.log(`[bse-map] Failed to load: ${e.message}`); }
+    }
+    return _bseScripMap?.[nseSymbol.toUpperCase()] || null;
+}
+
+async function fetchBseFundamentals(symbol) {
+    const scripCode = await getBseScripCode(symbol);
+    if (!scripCode) { console.log(`[bse-fundamentals] No scrip code for ${symbol}`); return null; }
+
+    const url = `https://api.bseindia.com/BseIndiaAPI/api/ComHeader/w?quotetype=EQ&scripcode=${scripCode}&seriesid=`;
+    const r = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0', 'Referer': 'https://www.bseindia.com/', 'Accept': 'application/json' },
+        signal: AbortSignal.timeout(8000),
+    });
+    if (!r.ok) throw new Error(`BSE ComHeader HTTP ${r.status}`);
+    const j = await r.json();
+    if (!j?.SecurityId) return null;
+
+    const num = (v) => { const n = parseFloat(v); return isNaN(n) || v === '-' ? null : n; };
+    console.log(`[bse-fundamentals] OK for ${symbol} (${scripCode}): PE=${j.PE} EPS=${j.EPS}`);
+    return {
+        slug: symbol.toLowerCase(),
+        companyName: j.SecurityId || symbol,
+        stats: {
+            marketCap:             null,          // not in this endpoint
+            peRatio:               num(j.PE),
+            pbRatio:               num(j.PB),
+            roe:                   num(j.ROE),
+            epsTtm:                num(j.EPS),
+            dividendYieldInPercent: null,         // not in this endpoint
+            bookValue:             null,
+            debtToEquity:          null,
+            operatingProfitMargin: num(j.OPM),
+            netProfitMargin:       num(j.NPM),
+            currentRatio:          null,
+            evToEbitda:            null,
+            priceToSales:          null,
+            pegRatio:              null,
+            roic:                  null,
+            faceValue:             num(j.FaceVal),
+        },
+        _source: 'bse',
+    };
+}
+
+async function enrichFromYahoo(symbol, data) {
+    const CRITICAL = ['peRatio', 'pbRatio', 'epsTtm', 'debtToEquity', 'netProfitMargin'];
+    const stats = data?.stats || {};
+    const missing = CRITICAL.filter(f => stats[f] == null).length;
+    if (missing < 3) return data; // Groww data is mostly complete, skip enrichment
+
+    // Strategy 1: Yahoo quoteSummary via in.finance.yahoo.com crumb (full dataset)
+    try {
+        const yData = await fetchYahooFundamentals(symbol);
+        if (yData) {
+            const mergedStats = { ...yData.stats };
+            for (const [k, v] of Object.entries(stats)) { if (v != null) mergedStats[k] = v; }
+            return { ...data, stats: mergedStats, _enriched: 'yahoo' };
+        }
+    } catch (e) { console.log(`[enrich] Yahoo failed for ${symbol}: ${e.message}`); }
+
+    // Strategy 2: BSE ComHeader (PE/EPS/FaceVal/OPM/NPM/PB/ROE — no auth needed)
+    try {
+        const bseData = await fetchBseFundamentals(symbol);
+        if (bseData) {
+            const mergedStats = { ...bseData.stats };
+            for (const [k, v] of Object.entries(stats)) { if (v != null) mergedStats[k] = v; }
+            return { ...data, stats: mergedStats, _enriched: 'bse' };
+        }
+    } catch (e) { console.log(`[enrich] BSE failed for ${symbol}: ${e.message}`); }
+
+    return data;
+}
+
+
+// Yahoo crumb — required for quoteSummary since late 2024
+let _yahooCrumb = null;
+let _yahooCrumbExpiry = 0;
+let _yahooCookies = '';
+
+async function getYahooCrumb() {
+    if (_yahooCrumb && Date.now() < _yahooCrumbExpiry) return { crumb: _yahooCrumb, cookies: _yahooCookies };
+    try {
+        // in.finance.yahoo.com is reachable (finance.yahoo.com is blocked by CDN from this server)
+        const pageResp = await fetch('https://in.finance.yahoo.com/quote/RELIANCE.NS/', {
+            headers: {
+                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+                'Accept': 'text/html',
+                'Accept-Language': 'en-IN,en;q=0.9',
+            },
+            signal: AbortSignal.timeout(10000),
+            redirect: 'follow',
+        });
+        const rawCookies = pageResp.headers.getSetCookie ? pageResp.headers.getSetCookie() : [];
+        _yahooCookies = rawCookies.map(c => c.split(';')[0]).join('; ');
+
+        if (_yahooCookies) {
+            const crumbResp = await fetch('https://query1.finance.yahoo.com/v1/test/getcrumb', {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Cookie': _yahooCookies,
+                    'Referer': 'https://in.finance.yahoo.com/',
+                },
+                signal: AbortSignal.timeout(6000),
+            });
+            if (crumbResp.ok) {
+                _yahooCrumb = (await crumbResp.text()).trim();
+                _yahooCrumbExpiry = Date.now() + 30 * 60 * 1000; // 30 min
+                console.log(`[yahoo-crumb] ✅ Crumb obtained via in.finance.yahoo.com`);
+            } else {
+                console.log(`[yahoo-crumb] crumb fetch ${crumbResp.status}`);
+            }
+        }
+    } catch (e) {
+        console.log(`[yahoo-crumb] Failed: ${e.message}`);
+    }
+    return { crumb: _yahooCrumb, cookies: _yahooCookies };
+}
+
+async function fetchYahooFundamentals(symbol) {
+    const sym = `${symbol.toUpperCase()}.NS`;
+    const pct = (v) => v?.raw != null ? +(v.raw * 100).toFixed(2) : null;
+
+    // ── Strategy 1: quoteSummary with crumb (full fundamentals) ──────────────
+    try {
+        const { crumb, cookies } = await getYahooCrumb();
+        if (crumb) {
+            const url = `https://query1.finance.yahoo.com/v10/finance/quoteSummary/${sym}?modules=summaryDetail,defaultKeyStatistics,financialData,price&crumb=${encodeURIComponent(crumb)}`;
+            const resp = await fetch(url, {
+                headers: {
+                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+                    'Accept': 'application/json',
+                    'Cookie': cookies,
+                },
+                signal: AbortSignal.timeout(10000),
+            });
+            if (resp.ok) {
+                const json = await resp.json();
+                const q = json?.quoteSummary?.result?.[0];
+                if (q) {
+                    const sd = q.summaryDetail || {};
+                    const ks = q.defaultKeyStatistics || {};
+                    const fd = q.financialData || {};
+                    const pr = q.price || {};
+                    console.log(`[yahoo-fundamentals] quoteSummary OK for ${sym}`);
+                    return {
+                        slug: symbol.toLowerCase(),
+                        companyName: pr.longName || pr.shortName || symbol,
+                        stats: {
+                            marketCap: _fmtMarketCapCr(pr.marketCap?.raw || sd.marketCap?.raw),
+                            peRatio:   sd.trailingPE?.raw     ?? null,
+                            pbRatio:   ks.priceToBook?.raw    ?? null,
+                            roe:       pct(fd.returnOnEquity),
+                            epsTtm:    ks.trailingEps?.raw    ?? null,
+                            dividendYieldInPercent: sd.dividendYield?.raw != null ? +(sd.dividendYield.raw * 100).toFixed(2) : null,
+                            bookValue:             ks.bookValue?.raw        ?? null,
+                            debtToEquity:          fd.debtToEquity?.raw     ?? null,
+                            operatingProfitMargin: pct(fd.operatingMargins),
+                            netProfitMargin:       pct(fd.profitMargins),
+                            currentRatio:          fd.currentRatio?.raw     ?? null,
+                            evToEbitda:            ks.enterpriseToEbitda?.raw ?? null,
+                            priceToSales:          ks.priceToSalesTrailing12Months?.raw ?? null,
+                            pegRatio:              ks.pegRatio?.raw          ?? null,
+                            roic:                  pct(fd.returnOnAssets),
+                            faceValue:             null,
+                        },
+                        _source: 'yahoo-quoteSummary',
+                    };
+                }
+            }
+            if (resp.status === 401 || resp.status === 403) {
+                // Crumb expired — invalidate so it's refreshed next time
+                _yahooCrumb = null; _yahooCrumbExpiry = 0;
+            }
+            console.log(`[yahoo-fundamentals] quoteSummary ${resp.status} for ${sym}`);
+        }
+    } catch (e) {
+        console.log(`[yahoo-fundamentals] quoteSummary failed for ${sym}: ${e.message}`);
+    }
+
+    // ── Strategy 2: v8 chart meta (always works, fewer fields) ───────────────
+    if (!yahooLimiter.canProceed()) throw new Error('Yahoo rate limit');
+    const chartUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${sym}?interval=1d&range=1mo&modules=price,summaryDetail`;
+    const chartResp = await yahooBreaker.execute(
+        async () => {
+            const r = await fetch(chartUrl, {
+                headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' },
+                signal: AbortSignal.timeout(10000),
+            });
+            if (!r.ok) throw new Error(`Yahoo chart ${r.status}`);
+            return r;
+        },
+        () => { throw new Error('Yahoo circuit open'); }
+    );
+    const cj = await chartResp.json();
+    const meta = cj?.chart?.result?.[0]?.meta || {};
+    if (!meta.regularMarketPrice) throw new Error('Yahoo chart returned no meta');
+    console.log(`[yahoo-fundamentals] v8 chart meta OK for ${sym}: PE=${meta.trailingPE}`);
+    return {
+        slug: symbol.toLowerCase(),
+        companyName: meta.shortName || meta.longName || symbol,
+        stats: {
+            marketCap: _fmtMarketCapCr(meta.marketCap),
+            peRatio:   meta.trailingPE    ?? null,
+            pbRatio:   null,
+            roe:       null,
+            epsTtm:    meta.epsTrailingTwelveMonths ?? null,
+            dividendYieldInPercent: meta.dividendYield != null ? +(meta.dividendYield * 100).toFixed(2) : null,
+            bookValue:             null,
+            debtToEquity:          null,
+            operatingProfitMargin: null,
+            netProfitMargin:       null,
+            currentRatio:          null,
+            evToEbitda:            null,
+            priceToSales:          null,
+            pegRatio:              null,
+            roic:                  null,
+            faceValue:             null,
+        },
+        _source: 'yahoo-chart',
+    };
+}
+
 function normalizeFundamentals(raw, sym) {
     const content = raw?.result?.content || {};
     const slugs = Object.keys(content);
@@ -932,20 +1184,21 @@ app.get('/api/nse/etf', async (req, res) => {
 /** GET /api/nse/quote?symbol=RELIANCE
  *  Returns raw NSE quote-equity payload (priceInfo, tradeInfo, industryInfo, etc.) */
 app.get('/api/nse/quote', async (req, res) => {
+    const symbol = (req.query.symbol || '').toUpperCase().trim();
+    if (!symbol) return res.status(400).json({ success: false, error: 'symbol required' });
+    trackSymbolAccess(symbol);
+    const ck = `nse_quote_${symbol}`;
+    const cached = cacheGet(ck);
+    if (cached) return sendCachedJson(res, cached, ck, { source: 'nse' });
+    // ── Try NSE first ─────────────────────────────────────────────────────────
     try {
-        const symbol = (req.query.symbol || '').toUpperCase().trim();
-        if (!symbol) return res.status(400).json({ success: false, error: 'symbol required' });
-        trackSymbolAccess(symbol);
-        const ck = `nse_quote_${symbol}`;
-        const cached = cacheGet(ck);
-        if (cached) return sendCachedJson(res, cached, ck, { source: 'nse' });
         const data = await nseGet(`/api/quote-equity?symbol=${encodeURIComponent(symbol)}`);
         const p = data.priceInfo || {};
         const trade = data.marketDeptOrderBook?.tradeInfo || {};
         const company = data.info || {};
         const quote = {
             symbol,
-            companyName: company.companyName || data.info?.companyName || symbol,
+            companyName: company.companyName || symbol,
             isin: company.isin || '',
             sector: company.sector || '',
             industry: company.industry || '',
@@ -962,14 +1215,51 @@ app.get('/api/nse/quote', async (req, res) => {
             volume: trade.totalTradedVolume ?? 0,
             deliveryVolume: trade.deliveryQuantity ?? 0,
             deliveryPct: trade.deliveryToTradedQuantity ?? 0,
+            _source: 'nse',
         };
         cacheSet(ck, quote, getSmartTTL(60000));
-        res.json({ success: true, data: quote, raw: data });
-    } catch (e) {
-        const stale = cacheGetStale(`nse_quote_${(req.query.symbol || '').toUpperCase().trim()}`);
-        if (stale) return res.json({ success: true, data: stale, stale: true });
-        res.status(500).json({ success: false, error: e.message });
+        return res.json({ success: true, data: quote, raw: data });
+    } catch (nseErr) {
+        console.log(`[nse/quote] NSE failed for ${symbol} (${nseErr.message}), trying Yahoo…`);
     }
+    // ── Yahoo Finance fallback ─────────────────────────────────────────────────
+    try {
+        if (yahooLimiter.canProceed()) {
+            const yahooSym = `${symbol}.NS`;
+            const url = `https://query1.finance.yahoo.com/v8/finance/chart/${yahooSym}?interval=1d&range=5d`;
+            const yr = await yahooBreaker.execute(
+                async () => { const rr = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) }); if (!rr.ok) throw new Error(`Yahoo ${rr.status}`); return rr; },
+                () => { throw new Error('Yahoo circuit open'); }
+            );
+            const yj = await yr.json();
+            const yResult = yj?.chart?.result?.[0];
+            const ymeta = yResult?.meta || {};
+            if (ymeta.regularMarketPrice) {
+                const quote = {
+                    symbol,
+                    companyName: ymeta.shortName || symbol,
+                    ltp: ymeta.regularMarketPrice,
+                    open: ymeta.regularMarketOpen ?? 0,
+                    high: ymeta.regularMarketDayHigh ?? 0,
+                    low: ymeta.regularMarketDayLow ?? 0,
+                    prevClose: ymeta.previousClose ?? ymeta.chartPreviousClose ?? 0,
+                    change: ymeta.regularMarketPrice - (ymeta.previousClose || ymeta.chartPreviousClose || ymeta.regularMarketPrice),
+                    changePct: ymeta.regularMarketChangePercent ?? 0,
+                    week52High: ymeta.fiftyTwoWeekHigh ?? 0,
+                    week52Low: ymeta.fiftyTwoWeekLow ?? 0,
+                    volume: ymeta.regularMarketVolume ?? 0,
+                    _source: 'yahoo',
+                };
+                cacheSet(ck, quote, getSmartTTL(60000));
+                return res.json({ success: true, data: quote });
+            }
+        }
+    } catch (yErr) {
+        console.log(`[nse/quote] Yahoo also failed for ${symbol}: ${yErr.message}`);
+    }
+    const stale = cacheGetStale(ck);
+    if (stale) return res.json({ success: true, data: stale, stale: true });
+    res.status(500).json({ success: false, error: `Quote unavailable for ${symbol}` });
 });
 
 /** GET /api/nse/index-info?symbol=NIFTY 50
@@ -1319,11 +1609,12 @@ app.get('/api/nse/search', async (req, res) => {
 /** GET /api/nse/trade-info?symbol=RELIANCE
  *  Returns detailed trade info: market depth, delivery%, volatility, market cap, VAR margin */
 app.get('/api/nse/trade-info', async (req, res) => {
+    const symbol = (req.query.symbol || '').toUpperCase().trim();
+    if (!symbol) return res.status(400).json({ success: false, error: 'symbol required' });
+    const tradeCk = `nse_trade_${symbol}`;
+    // ── Try NSE first ─────────────────────────────────────────────────────────
     try {
-        const symbol = (req.query.symbol || '').toUpperCase().trim();
-        if (!symbol) return res.status(400).json({ success: false, error: 'symbol required' });
         const data = await nseGet(`/api/quote-equity?symbol=${encodeURIComponent(symbol)}&section=trade_info`);
-        // NSE trade_info shape: { marketDeptOrderBook, securityWiseDP, ... }
         const md = data?.marketDeptOrderBook || {};
         const dp = data?.securityWiseDP || {};
         const result = {
@@ -1342,14 +1633,43 @@ app.get('/api/nse/trade-info', async (req, res) => {
             surv_indicator: data?.securityInfo?.surv_indicator || '',
             varMargin: data?.securityInfo?.var || null,
             applicableMargin: data?.securityInfo?.applicableMargin || null,
+            _source: 'nse',
         };
-        cacheSet(`nse_trade_${symbol}`, result, getSmartTTL(120000));
-        res.json({ success: true, data: result });
-    } catch (e) {
-        const stale = cacheGetStale(`nse_trade_${(req.query.symbol || '').toUpperCase().trim()}`);
-        if (stale) return res.json({ success: true, data: stale, stale: true });
-        res.status(500).json({ success: false, error: e.message });
+        cacheSet(tradeCk, result, getSmartTTL(120000));
+        return res.json({ success: true, data: result });
+    } catch (nseErr) {
+        console.log(`[nse/trade-info] NSE failed for ${symbol} (${nseErr.message}), trying Yahoo…`);
     }
+    // ── Yahoo Finance fallback for basic volume + 52W data ────────────────────
+    try {
+        if (yahooLimiter.canProceed()) {
+            const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}.NS?interval=1d&range=5d`;
+            const yr = await yahooBreaker.execute(
+                async () => { const rr = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' }, signal: AbortSignal.timeout(8000) }); if (!rr.ok) throw new Error(`Yahoo ${rr.status}`); return rr; },
+                () => { throw new Error('Yahoo circuit open'); }
+            );
+            const yj = await yr.json();
+            const ymeta = yj?.chart?.result?.[0]?.meta || {};
+            if (ymeta.regularMarketVolume) {
+                const result = {
+                    symbol,
+                    tradeInfo: { totalTradedVolume: ymeta.regularMarketVolume },
+                    quantityTraded: ymeta.regularMarketVolume ?? 0,
+                    deliveryQuantity: 0, deliveryToTradedQuantity: 0,
+                    totalBuyQuantity: 0, totalSellQuantity: 0,
+                    buy: [], sell: [],
+                    _source: 'yahoo',
+                };
+                cacheSet(tradeCk, result, getSmartTTL(120000));
+                return res.json({ success: true, data: result });
+            }
+        }
+    } catch (yErr) {
+        console.log(`[nse/trade-info] Yahoo also failed for ${symbol}: ${yErr.message}`);
+    }
+    const stale = cacheGetStale(tradeCk);
+    if (stale) return res.json({ success: true, data: stale, stale: true });
+    res.status(500).json({ success: false, error: `Trade info unavailable for ${symbol}` });
 });
 
 /** GET /api/nse/corporate-info?symbol=RELIANCE
@@ -2317,24 +2637,46 @@ app.get('/api/screener/fundamental', async (req, res) => {
         { keys: ['railway', 'defense', 'order book'], filters: ['HIGH_MOMENTUM', 'HIGH_GROWTH'] },
     ];
 
-    // Find best matching filter set
-    let discoveryFilters = ['ANALYST_RATING', 'POPULAR_STOCKS_MOST_BOUGHT'];
+    // Find best matching filter set — use valid Groww filter as fallback
+    let discoveryFilters = ['ANALYST_RATING', 'HIGH_GROWTH'];
     for (const { keys, filters } of FILTER_MAP) {
         if (keys.some(k => query.includes(k))) { discoveryFilters = filters; break; }
+    }
+
+    // Cache key based on the resolved filter set (not raw query) to maximise cache hits across similar queries
+    const screenerCk = `screener_fund_${discoveryFilters.join('_')}`;
+    const cachedScreener = cacheGet(screenerCk);
+    if (cachedScreener) {
+        // Still apply PSU post-filter and limit on the cached set
+        let cached = [...cachedScreener];
+        if (query.includes('psu') || query.includes('public sector') || query.includes('government')) {
+            const PSU_SYMBOLS = new Set([
+                'SBIN', 'PNB', 'BOB', 'CANBK', 'UNIONBANK', 'INDIANB', 'BANKINDIA', 'IOB', 'CENTRALBK', 'MAHABANK', 'UCOBANK', 'PSB',
+                'ONGC', 'OIL', 'COALINDIA', 'NTPC', 'POWERGRID', 'GAIL', 'IOC', 'BPCL', 'HPCL',
+                'BHEL', 'BEL', 'HAL', 'MAZDOCK', 'COCHINSHIP', 'GRSE', 'BDL',
+                'IRFC', 'RVNL', 'IRCTC', 'RAILTEL', 'RITES', 'SJVN', 'NHPC', 'NLCINDIA', 'HUDCO', 'IREDA', 'PFC', 'RECLTD',
+                'SAIL', 'NMDC', 'MOIL', 'LICI', 'GICRE', 'NIACL', 'IRCON', 'ENGINERSIN', 'NBCC', 'MMTC', 'ITI'
+            ]);
+            cached = cached.filter(s => PSU_SYMBOLS.has(s.symbol) || PSU_SYMBOLS.has(s.symbol.replace('.NS', '').replace('.BO', '')));
+        }
+        return res.json({ success: true, data: cached.slice(0, parseInt(limit)), filters_used: discoveryFilters, _cached: true });
     }
 
     try {
         const isPsuQuery = query.includes('psu') || query.includes('public sector') || query.includes('government');
         const result = await callTool('fetch_market_movers_and_trending_stocks_funds', {
             discovery_filter_types: discoveryFilters,
-            size: isPsuQuery ? 250 : parseInt(limit) * 2, // Fetch massive batch for PSUs so enough survive the strict filter downstream
+            size: isPsuQuery ? 250 : parseInt(limit) * 3,
             page: 0,
         });
         const raw = parseResult(result);
         // Groww movers shape: raw.result.data.FILTER_KEY[].{ company:{nseScriptCode,companyName,imageUrl}, stats:{ltp,dayChange,...} }
         const src = raw?.result?.data || raw?.data || raw?.result || raw || {};
 
-        // Collect stocks from all returned filter buckets
+        // Known ETF/Index Fund symbol patterns to filter out from stock screener
+        const ETF_PATTERNS = /BEES$|NIFTY|GOLDETF|SILV|GOLD|LIQUIDETF|LIQUIDCASE|LIQUID|ARBITRAGE|ETF|MIDCAPETF|SENSEXETF|CPSE|MAFANG|GROWW50|GROWWNIFTY|CPSEETF|BANKBEES|JUNIORBEES|ICICIB22|HDFCNIFTY|SBINIFTY|^(TATAGOLD|TATSILV|GOLDBEES|SILVERBEES|LIQUIDBEES|ICICILIQ|AXISLIQUID|KOTAKGOLD|HDFCGOLD|NIPPONBEES|MIRAE|HDFC|KOTAK|SBI|UTI|AXIS|NIPPON|ICICIH)/;
+
+        // Collect stocks from all returned filter buckets, excluding ETFs/MFs
         let stocks = [];
         for (const key of Object.keys(src)) {
             const bucket = src[key];
@@ -2346,15 +2688,24 @@ app.get('/api/screener/fundamental', async (req, res) => {
                 day_change_perc: +(s.stats?.dayChangePerc ?? s.dayChangePerc ?? 0).toFixed(2),
                 logo: s.company?.imageUrl || null,
                 filter: key,
-            }))).filter(s => s.symbol);
+            }))).filter(s => s.symbol && !ETF_PATTERNS.test(s.symbol));
         }
+
+        // Also filter out items where company name contains ETF/Fund indicators
+        stocks = stocks.filter(s => {
+            const cn = (s.company_name || '').toLowerCase();
+            return !cn.includes(' etf') && !cn.includes('exchange traded') && !cn.includes('index fund') && !cn.includes('liquid fund');
+        });
 
         // Deduplicate by symbol
         const seen = new Set();
         stocks = stocks.filter(s => { if (seen.has(s.symbol)) return false; seen.add(s.symbol); return true; });
 
+        // Cache the full deduped stock list (before PSU filter and limit)
+        cacheSet(screenerCk, stocks, getSmartTTL(300000)); // 5-min cache
+
         // Apply strict filtering for PSU
-        if (query.includes('psu') || query.includes('public sector') || query.includes('government')) {
+        if (isPsuQuery) {
             const PSU_SYMBOLS = new Set([
                 'SBIN', 'PNB', 'BOB', 'CANBK', 'UNIONBANK', 'INDIANB', 'BANKINDIA', 'IOB', 'CENTRALBK', 'MAHABANK', 'UCOBANK', 'PSB',
                 'ONGC', 'OIL', 'COALINDIA', 'NTPC', 'POWERGRID', 'GAIL', 'IOC', 'BPCL', 'HPCL',
@@ -2382,7 +2733,15 @@ app.get('/api/fundamentals', async (req, res) => {
     const view = req.query.view || 'stats_only';
     const ck = `fundamentals_${symbol.toUpperCase()}_${view}`;
     const cached = cacheGet(ck);
-    if (cached) return res.json({ success: true, data: cached });
+    if (cached) {
+        // Skip incomplete cached data so Yahoo enrichment can fill gaps
+        const _CRITICAL = ['peRatio', 'pbRatio', 'epsTtm', 'debtToEquity', 'netProfitMargin'];
+        const _cachedStats = cached?.stats || {};
+        const _present = _CRITICAL.filter(f => _cachedStats[f] != null).length;
+        if (_present >= 3) return res.json({ success: true, data: cached }); // Good enough — serve it
+        // else fall through and re-fetch with Yahoo enrichment
+        console.log(`[fundamentals] Cache for ${symbol} is incomplete (${_present}/5 critical fields) — re-fetching…`);
+    }
     try {
         let resolved = symbol;
         // Step 1: Resolve NSE ticker → proper company name to avoid fuzzy mismatches (e.g. BEL → Belrise)
@@ -2405,11 +2764,24 @@ app.get('/api/fundamentals', async (req, res) => {
                 'priceToSales', 'pegRatio', 'roic'],
         });
         const raw = parseResult(result);
-        const data = normalizeFundamentals(raw, symbol);
-        if (!data) throw new Error('No data');
+        let data = normalizeFundamentals(raw, symbol);
+        if (!data) throw new Error('No data from Groww');
+        // Enrich with Yahoo if Groww returned incomplete fundamentals
+        data = await enrichFromYahoo(symbol, data);
         cacheSet(ck, data, getSmartTTL(600000));
         res.json({ success: true, data });
     } catch (e) {
+        // Full BSE fallback — when Groww MCP fails entirely
+        try {
+            console.log(`[fundamentals] Groww failed (${e.message}), trying BSE for ${symbol}…`);
+            const bseData = await fetchBseFundamentals(symbol);
+            if (bseData) {
+                cacheSet(ck, bseData, getSmartTTL(600000));
+                return res.json({ success: true, data: bseData });
+            }
+        } catch (bErr) {
+            console.log(`[fundamentals] BSE also failed for ${symbol}: ${bErr.message}`);
+        }
         const stale = cacheGetStale(ck);
         if (stale) return res.json({ success: true, data: stale, _stale: true });
         res.status(500).json({ success: false, error: e.message });
@@ -2544,15 +2916,8 @@ app.get('/api/calendar', async (req, res) => {
 });
 
 // ── SCREENER ────────────────────────────────────────────────────────────────
-
-// Removed duplicate /api/screener/fundamental definition
-
-app.get('/api/screener/technical', async (req, res) => {
-    try {
-        const body = req.query.filter ? JSON.parse(req.query.filter) : {};
-        await proxy(res, 'fetch_technical_screener', { request: body });
-    } catch (e) { res.status(400).json({ success: false, error: 'Invalid filter JSON' }); }
-});
+// Note: /api/screener/fundamental is defined above at line ~2616
+// Note: /api/screener/technical is defined above at line ~2608 — no duplicate needed
 
 // ── GREEKS ─────────────────────────────────────────────────────────────────
 

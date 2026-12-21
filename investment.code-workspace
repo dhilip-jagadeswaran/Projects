@@ -7,6 +7,13 @@
 		{
 			"name": "simplify-stock-analyzer",
 			"path": "simplify-stock-analyzer"
+		},
+		{
+			"name": "finance-tracker",
+			"path": "finance-tracker"
 		}
-	]
+	],
+	"settings": {
+		"git.ignoreLimitWarning": true
+	}
 }
