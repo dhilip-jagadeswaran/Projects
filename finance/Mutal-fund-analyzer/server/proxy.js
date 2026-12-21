@@ -1485,6 +1485,28 @@ _server = app.listen(CONFIG.PORT, CONFIG.HOST, () => {
 
   getSchemeMaster().catch(e => console.warn('Scheme master pre-warm failed:', e.message));
 
+  // Pre-warm Popular Comparisons scheme cache in small batches so first clicks are instant
+  const POPULAR_WARM_CODES = [
+    '119598', '120586', '118989', '118834',
+    '125497', '118778', '122639', '118825',
+    '138440', '120847', '120716', '120594',
+  ];
+  (async () => {
+    for (let i = 0; i < POPULAR_WARM_CODES.length; i += 4) {
+      const batch = POPULAR_WARM_CODES.slice(i, i + 4);
+      await Promise.allSettled(batch.map(async (code) => {
+        const ck = `scheme_${code}`;
+        if (cacheGet(ck)) return;
+        const data = await mfapiFetch(`/mf/${code}`);
+        data.metrics = computeMetrics(data.data);
+        cacheSet(ck, data, CONFIG.SCHEME_TTL_MS);
+      }));
+      if (i + 4 < POPULAR_WARM_CODES.length) {
+        await new Promise(r => setTimeout(r, 300));
+      }
+    }
+  })().catch(() => {});
+
   // Validate Copilot CLI availability on startup
   if (AI_PROVIDER === 'copilot') {
     isCopilotAvailable().then(available => {

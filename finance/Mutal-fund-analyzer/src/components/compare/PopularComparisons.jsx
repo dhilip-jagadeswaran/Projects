@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { motion } from 'framer-motion';
-import { Compass } from 'lucide-react';
+import { Compass, ArrowRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
 const POPULAR_COMPARISONS = [
@@ -69,10 +69,13 @@ function PopularComparisons() {
             <Link
               key={i}
               to={`/compare?codes=${codes}`}
-              className="glass-card p-3 hover:border-accent-amber/30 transition-all group"
+              className="glass-card p-3.5 text-left hover:border-accent-amber/40 hover:-translate-y-0.5 hover:shadow-lg hover:shadow-accent-amber/5 transition-all group"
             >
-              <div className="text-[10px] font-bold text-accent-amber uppercase tracking-wider mb-2">
-                {comp.title}
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[10px] font-bold text-accent-amber uppercase tracking-wider">
+                  {comp.title}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 text-text-muted opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 group-hover:text-accent-amber transition-all shrink-0" />
               </div>
               <div className="space-y-1">
                 {comp.funds.map((f, fi) => (

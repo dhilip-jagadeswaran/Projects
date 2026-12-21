@@ -45,11 +45,37 @@ function SectionFallback({ className = 'h-32', label = 'Loading section…' }) {
   );
 }
 
-function LazySection({ children, className, label }) {
+function LazySection({ children, className, label, eager = false }) {
+  const hostRef = useRef(null);
+  const [visible, setVisible] = useState(() => eager || typeof IntersectionObserver === 'undefined');
+
+  useEffect(() => {
+    if (visible) return;
+    const el = hostRef.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some(e => e.isIntersecting)) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '350px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [visible]);
+
   return (
-    <Suspense fallback={<SectionFallback className={className} label={label} />}>
-      {children}
-    </Suspense>
+    <div ref={hostRef}>
+      {visible ? (
+        <Suspense fallback={<SectionFallback className={className} label={label} />}>
+          {children}
+        </Suspense>
+      ) : (
+        <SectionFallback className={className} label={label} />
+      )}
+    </div>
   );
 }
 
@@ -518,14 +544,39 @@ export default function Compare() {
           <BarChart3 className="w-16 h-16 text-text-muted mx-auto mb-4 opacity-30" />
           <h3 className="text-lg font-semibold text-text-secondary mb-2">No funds selected</h3>
           <p className="text-sm text-text-muted mb-8">Search and add funds above to start comparing</p>
-          <LazySection className="h-24" label="Loading popular comparisons…">
+          <LazySection eager className="h-24" label="Loading popular comparisons…">
             <PopularComparisons />
           </LazySection>
         </div>
       )}
 
-      {loading && (
-        <div className="text-center py-8 text-text-muted text-sm animate-pulse">Loading fund data…</div>
+      {loading && funds.length === 0 && (
+        <div className="space-y-6 animate-pulse" aria-busy="true" aria-label="Loading fund comparison">
+          <div className="bg-bg-card border border-border rounded-xl p-5">
+            <div className="flex items-center justify-between mb-4">
+              <div className="h-4 w-48 bg-bg-elevated rounded" />
+              <div className="flex gap-1.5">
+                {['1M', '3M', '6M', '1Y', '3Y', '5Y', 'Max'].map(p => (
+                  <div key={p} className="h-7 w-9 bg-bg-elevated rounded-md" />
+                ))}
+              </div>
+            </div>
+            <div className="h-72 bg-bg-elevated/60 rounded-lg" />
+          </div>
+          <div className="bg-bg-card border border-border rounded-xl p-5 space-y-3">
+            <div className="h-4 w-36 bg-bg-elevated rounded mb-4" />
+            {[1, 2, 3, 4].map(row => (
+              <div key={row} className="h-9 bg-bg-elevated/50 rounded-lg" />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {loading && funds.length > 0 && (
+        <div className="mb-4 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-bg-card border border-border text-xs text-text-muted animate-pulse">
+          <span className="w-2 h-2 rounded-full bg-accent-amber" />
+          Adding fund to comparison…
+        </div>
       )}
 
       {/* Normalized NAV Chart */}
