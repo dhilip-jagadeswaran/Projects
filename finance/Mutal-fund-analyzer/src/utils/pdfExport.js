@@ -19,7 +19,8 @@ function formatMetricCell(row, value) {
   if (row.formatFn) return toPdfAscii(row.formatFn(num));
   const prefix = toPdfAscii(row.prefix || '');
   const unit = toPdfAscii(row.unit || '');
-  const sign = !prefix && row.unit === '%' && !row.noHighlight && num > 0 ? '+' : '';
+  const NO_PLUS_KEYS = new Set(['volatility', 'volatility3Y', 'maxDrawdown', 'currentDrawdown', 'positiveMonthsPct', 'expenseRatio']);
+  const sign = !prefix && row.unit === '%' && !row.noHighlight && !NO_PLUS_KEYS.has(row.key) && num > 0 ? '+' : '';
   return `${prefix}${sign}${num.toFixed(2)}${unit}`;
 }
 
@@ -132,9 +133,12 @@ export async function exportToPDF({
   drawOverviewHeader();
 
   funds.forEach((f, idx) => {
-    const nameLines = doc.splitTextToSize(toPdfAscii(f.meta?.scheme_name || `Scheme ${f.code}`), overviewCols[1].w - 4);
-    const houseLines = doc.splitTextToSize(toPdfAscii(f.meta?.fund_house || 'N/A'), overviewCols[2].w - 4);
-    const catLines = doc.splitTextToSize(toPdfAscii(f.meta?.scheme_category || 'N/A'), overviewCols[3].w - 4);
+    doc.setFontSize(7.5);
+    doc.setFont('helvetica', 'bold');
+    const nameLines = doc.splitTextToSize(toPdfAscii(f.meta?.scheme_name || `Scheme ${f.code}`), overviewCols[1].w - 5);
+    doc.setFont('helvetica', 'normal');
+    const houseLines = doc.splitTextToSize(toPdfAscii(f.meta?.fund_house || 'N/A'), overviewCols[2].w - 5);
+    const catLines = doc.splitTextToSize(toPdfAscii(f.meta?.scheme_category || 'N/A'), overviewCols[3].w - 5);
     const lineCount = Math.max(nameLines.length, houseLines.length, catLines.length, 1);
     const rowH = Math.max(7.5, lineCount * 3.8 + 3);
 
@@ -167,7 +171,7 @@ export async function exportToPDF({
     x += overviewCols[3].w;
 
     const navVal = f.metrics?.latestNAV != null ? `Rs.${Number(f.metrics.latestNAV).toFixed(2)}` : 'N/A';
-    const scoreVal = attractivenessScores?.[f.code] != null ? `${attractivenessScores[f.code]}/100` : '-';
+    const scoreVal = attractivenessScores?.[f.code] != null ? `${attractivenessScores[f.code]}/5` : '-';
     doc.text(`${navVal} (${scoreVal})`, x + overviewCols[4].w - 2, y + 4.8, { align: 'right' });
 
     y += rowH;
@@ -220,14 +224,14 @@ export async function exportToPDF({
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.5);
     doc.setTextColor(146, 64, 14);
-    doc.text('FundLens Score (0-100)', margin + 2.5, y + 4.9);
+    doc.text('FundLens Attractiveness (out of 5)', margin + 2.5, y + 4.9);
 
     funds.forEach((f, fi) => {
       const s = attractivenessScores[f.code];
       const isBest = s != null && s === bestScore;
       doc.setFont('helvetica', isBest ? 'bold' : 'normal');
       doc.setTextColor(isBest ? 5 : 30, isBest ? 150 : 41, isBest ? 105 : 59);
-      doc.text(s != null ? `${s} / 100` : 'N/A', margin + metricColW + (fi + 1) * fundColW - 2.5, y + 4.9, { align: 'right' });
+      doc.text(s != null ? `${s} / 5` : 'N/A', margin + metricColW + (fi + 1) * fundColW - 2.5, y + 4.9, { align: 'right' });
     });
     y += 7.2;
   }
