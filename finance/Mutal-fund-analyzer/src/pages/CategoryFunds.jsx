@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { ArrowLeft, Search, Filter, SortDesc, ChevronLeft, ChevronRight, Info, X, Clock, TrendingUp, Landmark, CheckCircle2, BookOpen } from 'lucide-react';
 import { getCategoryFunds, batchCompare } from '../services/mfService';
 import { CATEGORIES } from '../data/categories';
+import CategoryIcon from '../components/ui/CategoryIcon';
 import usePageTitle from '../hooks/usePageTitle';
 import AIChat from '../components/ai/LazyAIChat';
 import useAIActions from '../hooks/useAIActions';
@@ -211,8 +212,8 @@ export default function CategoryFunds() {
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <h1 className="text-2xl font-bold text-text-highlight">
-                <span className="mr-2">{category.emoji}</span>
+              <h1 className="text-2xl font-bold text-text-highlight flex items-center gap-2.5">
+                <CategoryIcon categoryId={category.id} color={category.color} size="sm" />
                 {subCategory.name}
               </h1>
               {/* Info button — opens modal */}
@@ -268,14 +269,7 @@ export default function CategoryFunds() {
               gap: '12px',
             }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                <div style={{
-                  width: '44px', height: '44px', borderRadius: '12px', fontSize: '22px',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  background: 'rgba(255,255,255,0.05)', border: '1px solid rgba(255,255,255,0.08)',
-                  flexShrink: 0,
-                }}>
-                  {category.emoji}
-                </div>
+                <CategoryIcon categoryId={category.id} color={category.color} size="lg" />
                 <div>
                   <p className="text-xs font-medium mb-0.5" style={{ color: category.color.text }}>{category.name}</p>
                   <h2 className="text-lg font-bold" style={{ color: '#f1f5f9', margin: 0 }}>{subCategory.name}</h2>

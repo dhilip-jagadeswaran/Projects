@@ -2,6 +2,7 @@ import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight } from 'lucide-react';
 import { CATEGORIES } from '../data/categories';
+import CategoryIcon from '../components/ui/CategoryIcon';
 import AIChat from '../components/ai/LazyAIChat';
 import useAIActions from '../hooks/useAIActions';
 import { buildCategoriesContext, SUGGESTIONS } from '../services/pageAI';
@@ -37,8 +38,8 @@ export default function Categories() {
               className="px-5 py-4 flex items-center justify-between"
               style={{ borderBottom: `2px solid ${cat.color.text}` }}
             >
-              <div className="flex items-center gap-3">
-                <span className="text-2xl">{cat.emoji}</span>
+              <div className="flex items-center gap-3.5">
+                <CategoryIcon categoryId={cat.id} color={cat.color} size="lg" />
                 <div>
                   <h2 className="text-lg font-bold text-text-highlight">{cat.name}</h2>
                   <p className="text-xs text-text-secondary">{cat.description}</p>

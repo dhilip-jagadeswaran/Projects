@@ -32,6 +32,7 @@ import AIChat from '../components/ai/LazyAIChat';
 import useAIActions from '../hooks/useAIActions';
 import usePageTitle from '../hooks/usePageTitle';
 import Disclaimer from '../components/ui/Disclaimer';
+import CategoryIcon from '../components/ui/CategoryIcon';
 import PortfolioPlanCard from '../components/ai/PortfolioPlanCard';
 import PortfolioAnalyticsPanel from '../components/portfolio/PortfolioAnalyticsPanel';
 import { useAssistant } from '../context/AssistantContext';
@@ -639,10 +640,7 @@ export default function BuildPortfolio() {
                           : 'bg-bg-card/60 text-text-secondary border-border hover:text-text-primary hover:bg-bg-card'
                       }`}
                     >
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ backgroundColor: cat.color.text }}
-                      />
+                      <CategoryIcon categoryId={cat.id} color={cat.color} size="xs" bare />
                       <span>{cat.name.replace(' Funds', '')}</span>
                       <span className="text-[10px] text-text-muted font-medium">
                         {cat.subCategories.length}

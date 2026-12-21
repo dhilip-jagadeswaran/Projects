@@ -247,7 +247,7 @@ function RollingReturnsChart({ navData }) {
           {selection && (
             <button
                 onClick={() => setSelection(null)}
-                className="px-2 py-1 rounded-md text-xs font-semibold text-text-muted hover:text-accent-red hover:bg-accent-red/10 transition-all mr-1"
+                className="px-2 py-1 rounded-md text-xs font-semibold text-text-muted hover:text-accent-rose hover:bg-accent-rose/10 transition-all mr-1"
                 title="Clear selection"
             >✕ Clear</button>
           )}

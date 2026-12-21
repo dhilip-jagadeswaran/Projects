@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { Search, ArrowRight, Sparkles, X } from 'lucide-react';
 import { getAllSchemes } from '../services/mfService';
 import { CATEGORIES } from '../data/categories';
+import CategoryIcon from '../components/ui/CategoryIcon';
 import useSearchSchemes from '../hooks/useSearchSchemes';
 import usePageTitle from '../hooks/usePageTitle';
 import AIChat from '../components/ai/LazyAIChat';
@@ -219,7 +220,7 @@ export default function Home() {
                 className="w-full text-left glass-card p-5 group"
               >
                 <div className="flex items-center gap-3 mb-3">
-                  <span className="text-2xl">{cat.emoji}</span>
+                  <CategoryIcon categoryId={cat.id} color={cat.color} size="md" />
                   <div>
                     <h3 className="text-sm font-semibold text-text-primary group-hover:text-accent-amber transition-colors">
                       {cat.name}

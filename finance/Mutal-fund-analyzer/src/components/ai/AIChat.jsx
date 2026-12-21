@@ -50,7 +50,7 @@ function ActionButton({ action, onAction }) {
           ? 'bg-accent-amber/15 text-accent-amber animate-pulse cursor-wait'
           : onAction
           ? 'bg-accent-amber/15 text-accent-amber hover:bg-accent-amber/25 cursor-pointer border border-accent-amber/30'
-          : 'bg-gray-500/10 text-text-muted cursor-not-allowed'
+          : 'bg-bg-surface text-text-muted cursor-not-allowed'
       }`}
     >
       {icon}
@@ -677,7 +677,7 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
                             <span className="text-[0.55rem] text-text-muted">{s.messageCount}msg</span>
                             <button
                               onClick={(e) => removeSession(e, s.id)}
-                              className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:text-red-400 text-text-muted transition-all"
+                              className="opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 p-0.5 rounded hover:text-accent-rose text-text-muted transition-all"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>

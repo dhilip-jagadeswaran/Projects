@@ -636,7 +636,7 @@ export default function Compare() {
                           {f.meta?.scheme_name?.split(' ').slice(0, 4).join(' ') || f.code}
                         </span>
                       </div>
-                      <button onClick={() => removeFund(f.code)} className="opacity-0 group-hover:opacity-100 text-text-muted hover:text-accent-rose transition-opacity ml-1">
+                      <button onClick={() => removeFund(f.code)} className="opacity-60 hover:opacity-100 focus:opacity-100 text-text-muted hover:text-accent-rose transition-opacity ml-1" aria-label={`Remove ${f.meta?.scheme_name || f.code}`}>
                         <X className="w-3.5 h-3.5" />
                       </button>
                     </div>
