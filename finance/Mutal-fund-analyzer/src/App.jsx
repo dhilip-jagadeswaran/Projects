@@ -21,8 +21,9 @@ function lazyWithRetry(importer) {
       sessionStorage.removeItem(CHUNK_RELOAD_KEY);
       return mod;
     } catch (err) {
-      if (isChunkLoadError(err) && !sessionStorage.getItem(CHUNK_RELOAD_KEY)) {
-        sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+      const lastReload = Number(sessionStorage.getItem(CHUNK_RELOAD_KEY) || 0);
+      if (isChunkLoadError(err) && Date.now() - lastReload > 15000) {
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
         window.location.reload();
         return new Promise(() => {});
       }

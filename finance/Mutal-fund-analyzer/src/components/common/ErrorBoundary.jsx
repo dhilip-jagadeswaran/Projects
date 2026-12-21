@@ -22,6 +22,7 @@ export default class ErrorBoundary extends Component {
   handleReset = () => {
     const msg = String(this.state.error?.message || '').toLowerCase();
     if (msg.includes('dynamically imported module') || msg.includes('module script')) {
+      sessionStorage.removeItem('fundlens_chunk_reload');
       window.location.reload();
       return;
     }
