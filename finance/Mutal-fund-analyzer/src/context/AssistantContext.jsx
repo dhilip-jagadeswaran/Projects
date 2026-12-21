@@ -81,7 +81,7 @@ export const DEFAULT_PROVIDERS = [
     tagline: 'One key to switch between Gemini, GPT, Claude & Llama',
     authType: 'apikey',
     keyPlaceholder: 'sk-or-...',
-    portalUrl: 'https://openrouter.ai/keys',
+    portalUrl: 'https://openrouter.ai/workspaces/default/keys',
     portalLabel: 'Get OpenRouter Key',
     webChatUrl: 'https://openrouter.ai/chat',
     defaultModel: 'google/gemini-2.5-flash',

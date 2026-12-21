@@ -88,7 +88,7 @@ export const PROVIDERS = {
     authType: 'apikey',
     envKey: 'OPENROUTER_API_KEY',
     keyPlaceholder: 'sk-or-...',
-    portalUrl: 'https://openrouter.ai/keys',
+    portalUrl: 'https://openrouter.ai/workspaces/default/keys',
     portalLabel: 'Get OpenRouter Key',
     webChatUrl: 'https://openrouter.ai/chat',
     defaultModel: 'google/gemini-2.5-flash',

@@ -29,8 +29,26 @@ import {
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Load local .env file if present (without overwriting explicit process.env vars)
+const envFilePath = path.join(__dirname, '..', '.env');
+if (existsSync(envFilePath)) {
+  for (const line of readFileSync(envFilePath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq <= 0) continue;
+    const key = trimmed.slice(0, eq).trim();
+    const rawVal = trimmed.slice(eq + 1).trim();
+    const val = rawVal.replace(/^(['"])(.*)\1$/, '$2');
+    if (key && !(key in process.env)) {
+      process.env[key] = val;
+    }
+  }
+}
+
 // ─── Environment Configuration ───────────────────────────────────────────────
 const CONFIG = {
+  HOST: process.env.HOST || '0.0.0.0',
   PORT: parseInt(process.env.PORT || '3002', 10),
   CORS_ORIGIN: process.env.CORS_ORIGIN || '*',
   CACHE_MAX_SIZE: parseInt(process.env.CACHE_MAX_SIZE || '10000', 10),
@@ -1416,11 +1434,12 @@ if (CONFIG.SERVE_STATIC) {
   const distPath = path.join(__dirname, '..', 'dist');
   if (existsSync(distPath)) {
     app.use(express.static(distPath, { maxAge: '1d' }));
-    // SPA fallback — serve index.html for all non-API routes
-    app.get('*', (req, res) => {
-      if (!req.path.startsWith('/api')) {
-        res.sendFile(path.join(distPath, 'index.html'));
+    // Express 5 SPA fallback — serve index.html for all non-API GET routes
+    app.use((req, res, next) => {
+      if (req.method === 'GET' && !req.path.startsWith('/api')) {
+        return res.sendFile(path.join(distPath, 'index.html'));
       }
+      return next();
     });
     console.log(`Serving static files from ${distPath}`);
   }
@@ -1429,8 +1448,8 @@ if (CONFIG.SERVE_STATIC) {
 // ─── Start Server ────────────────────────────────────────────────────────────
 restoreCacheSnapshot();
 
-_server = app.listen(CONFIG.PORT, () => {
-  console.log(`\nFundLens proxy running on http://localhost:${CONFIG.PORT}`);
+_server = app.listen(CONFIG.PORT, CONFIG.HOST, () => {
+  console.log(`\nFundLens proxy running on http://${CONFIG.HOST}:${CONFIG.PORT}`);
   console.log(`  Endpoints:`);
   console.log(`    GET /api/health`);
   console.log(`    GET /api/schemes`);
