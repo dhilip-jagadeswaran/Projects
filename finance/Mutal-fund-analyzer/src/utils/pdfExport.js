@@ -32,13 +32,44 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
       backgroundColor: '#0a0a10',
       logging: false,
       windowWidth: element.scrollWidth,
-      // Fix: Tailwind v4 uses oklab() colors that html2canvas can't parse.
-      // Solution: inline all computed rgb styles, then nuke stylesheets.
+      // Fix: Tailwind v4 uses oklab()/oklch()/color-mix() colors that html2canvas can't parse.
+      // Solution: convert any modern CSS color expression to rgba() via Canvas 2D, inline computed styles, and strip stylesheets.
       onclone: (_doc, clonedEl) => {
+        const probeCanvas = document.createElement('canvas');
+        probeCanvas.width = 1;
+        probeCanvas.height = 1;
+        const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
+        const colorCache = new Map();
+
+        const toRgba = (colorExpr) => {
+          if (!colorExpr) return colorExpr;
+          if (colorCache.has(colorExpr)) return colorCache.get(colorExpr);
+          let resolved = 'rgba(0, 0, 0, 0)';
+          if (probeCtx) {
+            try {
+              probeCtx.clearRect(0, 0, 1, 1);
+              probeCtx.fillStyle = 'rgba(0, 0, 0, 0)';
+              probeCtx.fillStyle = colorExpr;
+              probeCtx.fillRect(0, 0, 1, 1);
+              const [r, g, b, a] = probeCtx.getImageData(0, 0, 1, 1).data;
+              resolved = a === 255 ? `rgb(${r}, ${g}, ${b})` : `rgba(${r}, ${g}, ${b}, ${(a / 255).toFixed(3)})`;
+            } catch { /* fallback to transparent */ }
+          }
+          colorCache.set(colorExpr, resolved);
+          return resolved;
+        };
+
+        const UNSUPPORTED_COLOR_FN = /(?:oklab|oklch|lab|lch|color-mix|color)\([^)]*(?:\([^)]*\)[^)]*)*\)/gi;
+        const sanitizeColorValue = (val) => {
+          if (!val || typeof val !== 'string') return val;
+          if (!/(oklab|oklch|lab|lch|color-mix|color\()/i.test(val)) return val;
+          return val.replace(UNSUPPORTED_COLOR_FN, (match) => toRgba(match));
+        };
+
         const COLOR_PROPS = [
           'color', 'background-color', 'border-color',
           'border-top-color', 'border-right-color', 'border-bottom-color', 'border-left-color',
-          'outline-color', 'text-decoration-color',
+          'outline-color', 'text-decoration-color', 'fill', 'stroke',
         ];
         const LAYOUT_PROPS = [
           'font-size', 'font-weight', 'font-family', 'line-height', 'letter-spacing',
@@ -47,11 +78,11 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
           'border-width', 'border-style', 'border-radius',
           'opacity', 'overflow', 'text-align', 'white-space',
           'position', 'top', 'right', 'bottom', 'left',
-          'box-shadow', 'background',
+          'box-shadow', 'background', 'background-image',
         ];
         const ALL_PROPS = [...COLOR_PROPS, ...LAYOUT_PROPS];
 
-        // Walk all elements and bake computed styles inline
+        // Walk all elements and bake sanitized computed styles inline
         const all = clonedEl.querySelectorAll('*');
         const walkList = [clonedEl, ...all];
         walkList.forEach(el => {
@@ -59,22 +90,35 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
             const cs = getComputedStyle(el);
             ALL_PROPS.forEach(prop => {
               try {
-                const val = cs.getPropertyValue(prop);
-                if (val) el.style.setProperty(prop, val, 'important');
-              } catch (_) { /* skip unsupported */ }
+                const rawVal = cs.getPropertyValue(prop);
+                if (!rawVal) return;
+                const safeVal = sanitizeColorValue(rawVal);
+                el.style.setProperty(prop, safeVal, 'important');
+              } catch { /* skip unsupported */ }
+            });
+            // Sanitize inline SVG attributes too
+            ['fill', 'stroke', 'stop-color'].forEach(attr => {
+              const attrVal = el.getAttribute?.(attr);
+              if (attrVal) {
+                const safeAttr = sanitizeColorValue(attrVal);
+                if (safeAttr !== attrVal) el.setAttribute(attr, safeAttr);
+              }
             });
             // Kill transforms from framer-motion
             el.style.setProperty('transform', 'none', 'important');
-          } catch (_) { /* skip */ }
+          } catch { /* skip */ }
         });
 
-        // Remove all stylesheets so html2canvas never sees oklab()
+        // Remove all stylesheets so html2canvas never parses oklab() rules
         const doc = clonedEl.ownerDocument;
         doc.querySelectorAll('style, link[rel="stylesheet"]').forEach(s => s.remove());
+        if (doc.body) {
+          doc.body.style.backgroundColor = '#0a0a10';
+          doc.body.style.color = '#e8e8f0';
+        }
       },
     });
 
-    const imgData = canvas.toDataURL('image/png');
     const imgWidth = canvas.width;
     const imgHeight = canvas.height;
 

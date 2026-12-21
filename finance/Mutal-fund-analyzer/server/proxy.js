@@ -509,11 +509,19 @@ function parseAMFIText(text) {
     }
 
     const parts = trimmed.split(';');
-    if (parts.length >= 5) {
+    if (parts.length >= 6) {
       const schemeCode = parts[0]?.trim();
-      const schemeName = parts[3]?.trim() || '';
-      const nav = parts[4]?.trim();
-      const date = parts[5]?.trim() || '';
+      const baseName = parts[3]?.trim() || '';
+      // AMFI NAVAll.txt supports both 6-column (legacy) and 8-column (Scheme Name;Plan;Option;NAV;Date) rows
+      const isEightCol = parts.length >= 8;
+      const plan = isEightCol ? parts[4]?.trim() : '';
+      const option = isEightCol ? parts[5]?.trim() : '';
+      const suffixParts = [plan, option].filter(v => v && v !== '-');
+      const schemeName = suffixParts.length > 0 && !baseName.toLowerCase().includes(suffixParts[0].toLowerCase())
+        ? `${baseName} - ${suffixParts.join(' - ')}`
+        : baseName;
+      const nav = isEightCol ? parts[6]?.trim() : parts[4]?.trim();
+      const date = (isEightCol ? parts[7]?.trim() : parts[5]?.trim()) || '';
 
       if (schemeCode && !isNaN(parseInt(schemeCode)) && schemeName) {
         schemes[schemeCode] = {

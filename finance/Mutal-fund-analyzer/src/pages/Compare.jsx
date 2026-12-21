@@ -380,8 +380,11 @@ export default function Compare() {
                   role="option"
                   aria-selected={i === highlightIdx}
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="text-sm text-text-primary truncate">{s.schemeName}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm text-text-primary leading-snug">{s.schemeName}</div>
+                      <div className="text-[11px] text-text-muted mt-0.5">Code: {s.schemeCode}</div>
+                    </div>
                     <Plus className="w-4 h-4 text-text-muted shrink-0" />
                   </div>
                 </button>
