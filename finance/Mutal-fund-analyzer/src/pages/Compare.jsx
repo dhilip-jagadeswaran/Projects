@@ -404,18 +404,21 @@ export default function Compare() {
           {funds.length >= 2 && (
             <button
               onClick={async () => {
-                if (!exportRef.current || exporting) return;
+                if (exporting || funds.length < 2) return;
                 setExporting(true);
                 try {
                   const fundNames = funds.map(f => f.meta?.scheme_name?.split(' ').slice(0, 3).join(' ')).join(' vs ');
-                  await exportToPDF(exportRef.current, {
+                  await exportToPDF({
+                    funds,
+                    metricRows,
+                    attractivenessScores,
                     title: 'Fund Comparison Report',
                     subtitle: fundNames,
                     filename: `fundlens-compare-${funds.map(f => f.code).join('-')}.pdf`,
                   });
                 } catch (err) {
                   console.error('PDF export failed:', err);
-                  alert('PDF export failed: ' + (err.message || 'Unknown error. Try scrolling to the top before exporting.'));
+                  alert('PDF export failed: ' + (err.message || 'Unknown error.'));
                 } finally {
                   setExporting(false);
                 }
