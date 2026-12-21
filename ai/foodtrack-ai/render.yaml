@@ -2,7 +2,7 @@ services:
   - type: web
     name: foodtrack-ai
     runtime: docker
-    rootDir: foodtrack-ai
+    rootDir: ai/foodtrack-ai
     dockerfilePath: ./Dockerfile.hf
     plan: free
     healthCheckPath: /api/health
