@@ -110,7 +110,7 @@ export default function AssistantSetup() {
 
       saveProviderConnection({
         providerId: provider.id,
-        apiKey: useServerKey ? undefined : submittedKey,
+        apiKey: useServerKey ? '' : submittedKey,
         model: result.model || model,
         source: result.source || (submittedKey ? 'browser' : 'server'),
         latencyMs: result.latencyMs,

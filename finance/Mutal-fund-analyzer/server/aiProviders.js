@@ -232,10 +232,10 @@ async function callGemini({ apiKey, model, systemPrompt, history, userMessage, m
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(tryModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
     for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 30000);
       try {
         if (attempt > 0) await new Promise(r => setTimeout(r, 800 * attempt));
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 30000);
 
         const response = await fetch(url, {
           method: 'POST',
@@ -243,7 +243,6 @@ async function callGemini({ apiKey, model, systemPrompt, history, userMessage, m
           body,
           signal: controller.signal,
         });
-        clearTimeout(timeout);
 
         if (response.ok) {
           const data = await response.json();
@@ -276,6 +275,8 @@ async function callGemini({ apiKey, model, systemPrompt, history, userMessage, m
         if (err.status === 401) throw err;
         lastError = sanitizeErrorText(err.message, apiKey);
         break;
+      } finally {
+        clearTimeout(timeout);
       }
     }
   }
@@ -321,7 +322,6 @@ async function callOpenAICompatible({ providerId, apiKey, model, systemPrompt, h
       }),
       signal: controller.signal,
     });
-    clearTimeout(timeout);
 
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
@@ -340,9 +340,10 @@ async function callOpenAICompatible({ providerId, apiKey, model, systemPrompt, h
     const reply = data.choices?.[0]?.message?.content || 'I could not generate a response.';
     return { reply, model: data.model || model, provider: providerId };
   } catch (err) {
-    clearTimeout(timeout);
     if (err.status) throw err;
     throw new Error(sanitizeErrorText(err.message, apiKey));
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -378,7 +379,6 @@ async function callAnthropic({ apiKey, model, systemPrompt, history, userMessage
       }),
       signal: controller.signal,
     });
-    clearTimeout(timeout);
 
     if (!response.ok) {
       const errText = await response.text().catch(() => '');
@@ -397,9 +397,10 @@ async function callAnthropic({ apiKey, model, systemPrompt, history, userMessage
     const reply = data.content?.map(c => c.text || '').join('').trim() || 'I could not generate a response.';
     return { reply, model: data.model || model, provider: 'anthropic' };
   } catch (err) {
-    clearTimeout(timeout);
     if (err.status) throw err;
     throw new Error(sanitizeErrorText(err.message, apiKey));
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -425,12 +426,15 @@ export async function dispatchAIChat({
     let historyText = '';
     if (Array.isArray(history) && history.length > 0) {
       historyText = '\n[CONVERSATION HISTORY]\n' +
-        history.slice(-4).map(h => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`).join('\n') +
+        history.slice(-4).map(h => `${h.role === 'user' ? 'User' : 'Assistant'}: ${String(h.text || '').slice(0, 1500)}`).join('\n') +
         '\n\n';
     }
-    const { reply, model: usedModel } = await copilotChat(systemPrompt, historyText + userMessage, {
+    const safeModel = (typeof requestedModel === 'string' && requestedModel !== 'copilot-default' && /^[a-zA-Z0-9._:/-]{1,80}$/.test(requestedModel.trim()))
+      ? requestedModel.trim()
+      : undefined;
+    const { reply, model: usedModel } = await copilotChat(systemPrompt, historyText + String(userMessage || '').slice(0, 16000), {
       timeoutMs: 45000,
-      model: requestedModel && requestedModel !== 'copilot-default' ? requestedModel : undefined,
+      model: safeModel,
     });
     return { reply, model: usedModel, provider: 'copilot' };
   }
@@ -468,6 +472,7 @@ export async function testProviderConnection({ providerId, apiKey, model }) {
   }
 
   const startedAt = Date.now();
+  let effectiveKey = '';
   try {
     if (cfg.id === 'copilot') {
       const available = await isCopilotAvailable();
@@ -487,7 +492,7 @@ export async function testProviderConnection({ providerId, apiKey, model }) {
       };
     }
 
-    const effectiveKey = resolveApiKey(cfg.id, apiKey);
+    effectiveKey = resolveApiKey(cfg.id, apiKey);
     if (!effectiveKey) {
       return {
         success: false,
@@ -518,7 +523,7 @@ export async function testProviderConnection({ providerId, apiKey, model }) {
     return {
       success: false,
       status: err.status || 502,
-      error: sanitizeErrorText(err.message, apiKey),
+      error: sanitizeErrorText(err.message, effectiveKey || apiKey),
       latencyMs: Date.now() - startedAt,
     };
   }

@@ -300,14 +300,19 @@ export default function BuildPortfolio() {
     [monthlySIP, stepUpPct, projectionRate, horizonYears, inflationPct]
   );
 
+  const explorerReqRef = useRef(0);
+
   const handleExploreFunds = async (subCat, { forceReload = false } = {}) => {
     if (!forceReload && activeExplorerSubCategory?.id === subCat.id) {
+      explorerReqRef.current++;
       setActiveExplorerSubCategory(null);
       setRawSubCategoryFunds([]);
       setFundsError('');
+      setFundsLoading(false);
       return;
     }
 
+    const reqId = ++explorerReqRef.current;
     setActiveExplorerSubCategory(subCat);
     setFundsLoading(true);
     setFundsError('');
@@ -320,6 +325,7 @@ export default function BuildPortfolio() {
 
     try {
       const allFundsRes = await getCategoryFunds(subCat.name);
+      if (reqId !== explorerReqRef.current) return;
       const directGrowthFunds = allFundsRes.filter(f => {
         const name = f.schemeName.toLowerCase();
         return name.includes('direct') &&
@@ -333,15 +339,19 @@ export default function BuildPortfolio() {
       if (codes.length === 0) return;
 
       const details = await batchCompare(codes);
+      if (reqId !== explorerReqRef.current) return;
       const valid = details.filter(
         f => f.metrics && (f.metrics['5Y'] !== undefined || f.metrics['3Y'] !== undefined)
       );
       setRawSubCategoryFunds(valid);
     } catch (err) {
+      if (reqId !== explorerReqRef.current) return;
       console.error('Error fetching funds:', err);
       setFundsError('Could not load fund rankings right now. Please try again.');
     } finally {
-      setFundsLoading(false);
+      if (reqId === explorerReqRef.current) {
+        setFundsLoading(false);
+      }
     }
   };
 

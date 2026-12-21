@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { GoogleLogin } from '@react-oauth/google';
 import { useAuth } from '../context/AuthContext';
 import { useNavigate } from 'react-router-dom';
@@ -17,6 +17,7 @@ const features = [
 
 export default function Login() {
     const { user, loading, login } = useAuth();
+    const [authError, setAuthError] = useState('');
     const navigate = useNavigate();
     const aiContext = buildLoginContext(features);
 
@@ -25,8 +26,13 @@ export default function Login() {
     }, [user, loading, navigate]);
 
     const handleSuccess = (credentialResponse) => {
-        login(credentialResponse);
-        navigate('/');
+        try {
+            setAuthError('');
+            login(credentialResponse);
+            navigate('/');
+        } catch (err) {
+            setAuthError(err?.message || 'Unable to verify Google login credential.');
+        }
     };
 
     if (loading) {
@@ -94,7 +100,7 @@ export default function Login() {
                             <div className="flex items-center justify-center gap-2 mb-1">
                                 <BarChart3 className="w-7 h-7 text-accent-amber" />
                                 <h1 className="text-3xl font-black">
-Funda<span className="text-accent-amber">Metrix</span>
+                                    Fund<span className="text-accent-amber">Lens</span>
                                 </h1>
                             </div>
                             <p className="text-text-muted text-sm">Mutual Fund Analysis Platform</p>
@@ -110,10 +116,10 @@ Funda<span className="text-accent-amber">Metrix</span>
                         </p>
 
                         {/* Google Sign-In Button */}
-                        <div className="flex justify-center mb-6">
+                        <div className="flex justify-center mb-4">
                             <GoogleLogin
                                 onSuccess={handleSuccess}
-                                onError={() => console.error('Google Login Failed')}
+                                onError={() => setAuthError('Google Sign-In failed or was cancelled. Please try again.')}
                                 theme="filled_black"
                                 size="large"
                                 shape="pill"
@@ -121,6 +127,11 @@ Funda<span className="text-accent-amber">Metrix</span>
                                 width="300"
                             />
                         </div>
+                        {authError && (
+                            <p role="alert" className="text-xs text-accent-rose bg-accent-rose/10 border border-accent-rose/20 rounded-lg px-3 py-2 mb-4">
+                                {authError}
+                            </p>
+                        )}
 
                         <p className="text-xs text-text-muted mt-6 leading-relaxed">
                             By signing in, you agree to our Terms of Service.

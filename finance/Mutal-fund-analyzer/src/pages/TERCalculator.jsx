@@ -56,13 +56,13 @@ export default function TERCalculator() {
           <div className="grid grid-cols-2 gap-4">
             <div className="bg-bg-card border border-border rounded-xl p-4">
               <label className="text-xs text-text-secondary font-medium mb-2 block">Direct TER</label>
-              <input type="number" min={0} max={3} step={0.1} value={terDirect} onChange={e => setTerDirect(Number(e.target.value))}
+              <input type="number" min={0} max={3} step={0.1} value={terDirect} onChange={e => setTerDirect(Math.max(0, Math.min(3, Number(e.target.value) || 0)))}
                 className="w-full bg-bg-input border border-border rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-accent-teal"
                 aria-label="Direct plan TER percentage" />
             </div>
             <div className="bg-bg-card border border-border rounded-xl p-4">
               <label className="text-xs text-text-secondary font-medium mb-2 block">Regular TER</label>
-              <input type="number" min={0} max={5} step={0.1} value={terRegular} onChange={e => setTerRegular(Number(e.target.value))}
+              <input type="number" min={0} max={5} step={0.1} value={terRegular} onChange={e => setTerRegular(Math.max(0, Math.min(5, Number(e.target.value) || 0)))}
                 className="w-full bg-bg-input border border-border rounded-lg px-3 py-2 text-sm text-text-primary focus:outline-none focus:border-accent-teal"
                 aria-label="Regular plan TER percentage" />
             </div>

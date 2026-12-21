@@ -109,11 +109,12 @@ export async function testAIProviderConnection({ provider, apiKey = '', model = 
     method: 'POST',
     headers,
     body: JSON.stringify({ provider, model }),
+    signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined,
   });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok || !data.success) {
-    throw new Error(data.error || `Connection test failed (${res.status})`);
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.success) {
+    throw new Error(data?.error || `Connection test failed (${res.status})`);
   }
   return data;
 }
@@ -142,29 +143,28 @@ export async function sendAIMessage(message, context = '', history = [], model =
 
   // Direct route to user's local Copilot CLI bridge (works from cloud-hosted Render frontend)
   const cleanBridgeUrl = provider === 'copilot' ? normalizeBridgeUrl(options.bridgeUrl) : '';
-  if (cleanBridgeUrl && options.bridgeToken) {
+  const cleanBridgeToken = typeof options.bridgeToken === 'string' ? options.bridgeToken.trim() : '';
+  if (cleanBridgeUrl && cleanBridgeToken) {
     let res;
     try {
       res = await fetch(`${cleanBridgeUrl}/api/copilot/chat`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-bridge-token': options.bridgeToken.trim(),
+          'x-bridge-token': cleanBridgeToken,
         },
         body: JSON.stringify(payload),
-        signal: options.signal,
+        signal: options.signal || (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined),
       });
     } catch (err) {
       if (err.name === 'AbortError') throw err;
       throw new Error(`Could not reach your local Copilot Bridge at ${cleanBridgeUrl}. Is "npm run bridge" running?`);
     }
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || `Copilot Bridge request failed (${res.status})`);
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.success || typeof data.reply !== 'string') {
+      throw new Error(data?.error || `Copilot Bridge request failed (${res.status})`);
     }
-    const data = await res.json();
-    if (!data.success) throw new Error(data.error || 'Copilot Bridge returned no response');
     return data.reply;
   }
 
@@ -177,16 +177,13 @@ export async function sendAIMessage(message, context = '', history = [], model =
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
-    signal: options.signal,
+    signal: options.signal || (typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(45000) : undefined),
   });
 
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || `AI request failed (${res.status})`);
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.success || typeof data.reply !== 'string') {
+    throw new Error(data?.error || `AI request failed (${res.status})`);
   }
-
-  const data = await res.json();
-  if (!data.success) throw new Error(data.error || 'AI returned no response');
   return data.reply;
 }
 

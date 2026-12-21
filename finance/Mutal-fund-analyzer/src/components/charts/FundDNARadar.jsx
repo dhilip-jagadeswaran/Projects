@@ -32,25 +32,25 @@ export function computeDNA(metrics) {
   const r3Y = normalize(m['3Y'], -5, 25);
   const returns = r1Y !== null && r3Y !== null
     ? r1Y * 0.5 + r3Y * 0.5
-    : r1Y || r3Y || null;
+    : (r1Y ?? r3Y);
 
-  const volScore = m.volatility !== undefined ? normalize(100 - m.volatility, 60, 100) : null;
-  const ddScore = m.maxDrawdown !== undefined ? normalize(100 - m.maxDrawdown, 50, 100) : null;
+  const volScore = m.volatility != null ? normalize(100 - m.volatility, 60, 100) : null;
+  const ddScore = m.maxDrawdown != null ? normalize(100 - m.maxDrawdown, 50, 100) : null;
   const risk = volScore !== null && ddScore !== null
     ? volScore * 0.5 + ddScore * 0.5
-    : volScore || ddScore || null;
+    : (volScore ?? ddScore);
 
-  const alphaScore = m.alpha !== undefined ? normalize(m.alpha, -5, 10) : null;
-  const sharpeBonus = m.sharpe !== undefined ? normalize(m.sharpe, -0.5, 2.5) : null;
+  const alphaScore = m.alpha != null ? normalize(m.alpha, -5, 10) : null;
+  const sharpeBonus = m.sharpe != null ? normalize(m.sharpe, -0.5, 2.5) : null;
   const alpha = alphaScore !== null && sharpeBonus !== null
     ? alphaScore * 0.6 + sharpeBonus * 0.4
-    : alphaScore || sharpeBonus || null;
+    : (alphaScore ?? sharpeBonus);
 
-  const posMonths = m.positiveMonthsPct !== undefined ? normalize(m.positiveMonthsPct, 40, 75) : null;
-  const sortScore = m.sortino !== undefined ? normalize(m.sortino, -0.5, 2.5) : null;
+  const posMonths = m.positiveMonthsPct != null ? normalize(m.positiveMonthsPct, 40, 75) : null;
+  const sortScore = m.sortino != null ? normalize(m.sortino, -0.5, 2.5) : null;
   const consistency = posMonths !== null && sortScore !== null
     ? posMonths * 0.6 + sortScore * 0.4
-    : posMonths || sortScore || null;
+    : (posMonths ?? sortScore);
 
   const expRatio = m.expenseRatio;
   const cost = expRatio !== undefined && expRatio !== null

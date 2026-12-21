@@ -20,41 +20,48 @@ const CATEGORY_FUND_RANKING_SORTS = ['1y', '3y', '5y', 'risk', 'nav'];
 
 const toCleanText = (value) => String(value || '').replace(/\s+/g, ' ').trim();
 
-const toPercent = (value, digits = 2) => {
-  const num = Number(value);
-  return Number.isFinite(num) ? `${num.toFixed(digits)}%` : 'N/A';
-};
-
-const toNumber = (value, digits = 2) => {
-  const num = Number(value);
-  return Number.isFinite(num) ? num.toFixed(digits) : 'N/A';
-};
-
 const toNumericValue = (value) => {
+  if (value === null || value === undefined || value === '' || typeof value === 'boolean') return null;
   const num = Number(value);
   return Number.isFinite(num) ? num : null;
 };
 
+const toPercent = (value, digits = 2) => {
+  const num = toNumericValue(value);
+  return num !== null ? `${num.toFixed(digits)}%` : 'N/A';
+};
+
+const toNumber = (value, digits = 2) => {
+  const num = toNumericValue(value);
+  return num !== null ? num.toFixed(digits) : 'N/A';
+};
+
 const toCurrency = (value, suffix = '') => {
-  const num = Number(value);
-  return Number.isFinite(num)
+  const num = toNumericValue(value);
+  return num !== null
     ? `₹${num.toLocaleString('en-IN', { maximumFractionDigits: 0 })}${suffix}`
     : 'N/A';
 };
 
 const toCurrencyValue = (value, digits = 2) => {
-  const num = Number(value);
-  return Number.isFinite(num) ? `₹${num.toFixed(digits)}` : 'N/A';
+  const num = toNumericValue(value);
+  return num !== null ? `₹${num.toFixed(digits)}` : 'N/A';
 };
 
 const truncateList = (items = [], max = MAX_LIST_ITEMS) => items.filter(Boolean).slice(0, max);
 
 const normalizeSchemeCode = (value) => String(value ?? '');
 
+const sanitizeInline = (str) => String(str ?? '').replace(/[\r\n]+/g, ' ').replace(/^#+\s*/g, '').trim();
+
 const formatInlineValue = (value) => {
-  if (Array.isArray(value)) return value.join(', ');
+  if (Array.isArray(value)) {
+    return value
+      .map(v => (v && typeof v === 'object' ? JSON.stringify(v) : sanitizeInline(v)))
+      .join(', ');
+  }
   if (value && typeof value === 'object') return JSON.stringify(value);
-  return String(value ?? '');
+  return sanitizeInline(value);
 };
 
 function appendListSection(lines, title, items = []) {
@@ -358,15 +365,23 @@ function buildCompareRankingSnapshot({ funds = [], id, label, metricKey, metricL
 function buildPortfolioBuilderRankingSnapshot({ activeSubCategory, subCategoryFunds = [] }) {
   if (!activeSubCategory || subCategoryFunds.length === 0) return null;
 
-  const rankedFunds = subCategoryFunds.map((fund) => ({
-    schemeCode: normalizeSchemeCode(fund.meta?.scheme_code),
-    name: fund.meta?.scheme_name || 'N/A',
-    category: fund.meta?.scheme_category || activeSubCategory.name,
-    value: toNumericValue(fund.metrics?.['5Y']),
-    displayValue: fund.metrics?.['5Y'] !== undefined
-      ? `${toPercent(fund.metrics['5Y'])} · 3Y ${toPercent(fund.metrics?.['3Y'])}`
-      : `3Y ${toPercent(fund.metrics?.['3Y'])}`,
-  }));
+  const rankedFunds = subCategoryFunds
+    .map((fund) => {
+      const cagr5Y = toNumericValue(fund.metrics?.['5Y']);
+      const cagr3Y = toNumericValue(fund.metrics?.['3Y']);
+      return {
+        schemeCode: normalizeSchemeCode(fund.meta?.scheme_code),
+        name: sanitizeInline(fund.meta?.scheme_name || 'N/A'),
+        category: sanitizeInline(fund.meta?.scheme_category || activeSubCategory.name),
+        value: cagr5Y ?? cagr3Y,
+        _tieBreak: cagr3Y ?? -Infinity,
+        displayValue: cagr5Y !== null
+          ? `${toPercent(cagr5Y)} · 3Y ${toPercent(cagr3Y)}`
+          : `3Y ${toPercent(cagr3Y)}`,
+      };
+    })
+    .filter(f => f.value !== null)
+    .sort((a, b) => (b.value - a.value) || (b._tieBreak - a._tieBreak));
 
   return createRankingSnapshot({
     id: 'portfolio-builder-top-funds',

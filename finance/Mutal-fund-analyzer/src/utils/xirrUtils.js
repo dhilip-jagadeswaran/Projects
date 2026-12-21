@@ -40,45 +40,59 @@ export function calculateXIRR(cashflows, guess = 0.1, maxIter = 100, tolerance =
     }, 0);
   }
 
+  // Scale-invariant NPV tolerance so ₹10Cr portfolios and ₹1k SIPs converge equally well
+  const scale = Math.max(1, cashflows.reduce((sum, cf) => sum + Math.abs(cf.amount), 0) / 2);
+  const effectiveTol = tolerance * scale;
+
   // Newton-Raphson iteration
   let rate = guess;
   for (let i = 0; i < maxIter; i++) {
     const f = npv(rate);
     const df = dnpv(rate);
 
+    if (Math.abs(f) < effectiveTol) {
+      return rate;
+    }
+
     if (Math.abs(df) < 1e-12) break; // Derivative too small
 
     const newRate = rate - f / df;
 
     // Guard against divergence
-    if (newRate < -0.99) rate = -0.99;
-    else if (newRate > 10) rate = 10;
+    if (newRate < -0.9999) rate = -0.9999;
+    else if (newRate > 100) rate = 100;
     else rate = newRate;
 
-    if (Math.abs(f) < tolerance) {
+    if (Math.abs(npv(rate)) < effectiveTol) {
       return rate;
     }
   }
 
   // If Newton-Raphson didn't converge, try bisection as fallback
-  return bisectionXIRR(cashflows, yearFractions);
+  return bisectionXIRR(cashflows, yearFractions, effectiveTol);
 }
 
 /**
  * Bisection fallback for XIRR when Newton-Raphson fails.
  */
-function bisectionXIRR(cashflows, yearFractions) {
+function bisectionXIRR(cashflows, yearFractions, effectiveTol = 1e-7) {
   function npv(rate) {
     return cashflows.reduce((sum, cf, i) => {
       return sum + cf.amount / Math.pow(1 + rate, yearFractions[i]);
     }, 0);
   }
 
-  let lo = -0.99, hi = 10;
+  let lo = -0.9999, hi = 100;
+  const fLo = npv(lo);
+  const fHi = npv(hi);
+  if (!Number.isFinite(fLo) || !Number.isFinite(fHi) || fLo * fHi > 0) {
+    return null;
+  }
+
   for (let i = 0; i < 200; i++) {
     const mid = (lo + hi) / 2;
     const val = npv(mid);
-    if (Math.abs(val) < 1e-7) return mid;
+    if (Math.abs(val) < effectiveTol) return mid;
     if (val > 0) lo = mid;
     else hi = mid;
   }
@@ -97,7 +111,14 @@ export function calculateHoldingXIRR(investedAmount, purchaseDate, currentValue,
   if (!investedAmount || !purchaseDate || !currentValue) return null;
   if (investedAmount <= 0 || currentValue <= 0) return null;
 
-  const buyDate = new Date(purchaseDate);
+  // Parse ISO YYYY-MM-DD as local midnight to avoid UTC-offset drift against local `today`
+  let buyDate;
+  if (typeof purchaseDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(purchaseDate)) {
+    const [y, m, d] = purchaseDate.split('-').map(Number);
+    buyDate = new Date(y, m - 1, d);
+  } else {
+    buyDate = new Date(purchaseDate);
+  }
   if (isNaN(buyDate.getTime())) return null;
 
   // If purchase date is today or in the future, can't calculate

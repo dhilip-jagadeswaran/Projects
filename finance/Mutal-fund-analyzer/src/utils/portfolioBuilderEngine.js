@@ -250,11 +250,12 @@ export function projectStepUpSIP({
   horizonYears = 10,
   inflationPct = 6,
 }) {
-  const safeSIP = Math.max(0, Number(monthlySIP) || 0);
-  const safeStep = Math.max(0, Math.min(50, Number(stepUpPct) || 0)) / 100;
-  const safeYears = Math.max(1, Math.min(40, Math.round(Number(horizonYears) || 10)));
-  const monthlyRate = (Number(annualRatePct) || 0) / 100 / 12;
-  const safeInflation = Math.max(0, Number(inflationPct) || 0) / 100;
+  const safeSIP = Math.max(0, Number(monthlySIP ?? 10_000) || 0);
+  const safeStep = Math.max(0, Math.min(50, Number(stepUpPct ?? 0) || 0)) / 100;
+  const parsedHorizon = Number(horizonYears ?? 10);
+  const safeYears = Math.max(1, Math.min(40, Math.round(Number.isFinite(parsedHorizon) ? parsedHorizon : 10)));
+  const monthlyRate = (Number(annualRatePct ?? 12) || 0) / 100 / 12;
+  const safeInflation = Math.max(0, Number(inflationPct ?? 6) || 0) / 100;
 
   let balance = 0;
   let flatBalance = 0;
@@ -386,7 +387,11 @@ export function computePortfolioBacktest({
   }
 
   const weights = normalizeWeights(validFunds, rawWeights);
-  const safeSIP = Math.max(100, Number(monthlySIP) || 10_000);
+  const rawSipNum = Number(monthlySIP ?? 10_000);
+  const safeSIP = Number.isFinite(rawSipNum) ? Math.max(0, rawSipNum) : 10_000;
+  if (safeSIP <= 0) {
+    return { available: false, reason: 'Monthly SIP must be greater than ₹0.', series: [] };
+  }
 
   // Build map: schemeCode -> Map<'YYYY-MM', { date: Date, nav: number }> (first trading day of month)
   const monthlyMaps = validFunds.map(fund => {
@@ -438,7 +443,9 @@ export function computePortfolioBacktest({
   const cashflows = [];
   const series = [];
   let invested = 0;
-  let peakValue = 0;
+  let prevTotalValue = 0;
+  let twrIndex = 100;
+  let twrPeak = 100;
   let maxDropPct = 0;
   let lastDate = null;
 
@@ -454,13 +461,19 @@ export function computePortfolioBacktest({
       monthDate = point.date;
     }
 
+    // Time-weighted index avoids masking market drawdowns behind fresh monthly SIP inflows
+    const baseCapital = prevTotalValue + safeSIP;
+    if (baseCapital > 0) {
+      twrIndex = twrIndex * (totalValue / baseCapital);
+      if (twrIndex > twrPeak) twrPeak = twrIndex;
+      const dropPct = twrPeak > 0 ? ((twrPeak - twrIndex) / twrPeak) * 100 : 0;
+      if (dropPct > maxDropPct) maxDropPct = dropPct;
+    }
+    prevTotalValue = totalValue;
+
     invested += safeSIP;
     lastDate = monthDate;
     cashflows.push({ amount: -safeSIP, date: monthDate });
-
-    if (totalValue > peakValue) peakValue = totalValue;
-    const dropPct = peakValue > 0 ? ((peakValue - totalValue) / peakValue) * 100 : 0;
-    if (dropPct > maxDropPct) maxDropPct = dropPct;
 
     series.push({
       monthKey,
@@ -512,11 +525,15 @@ export function computeGlidePath({
   deRiskYears = 3,
   targetFinalEquityPct = 20,
 }) {
-  const years = Math.max(2, Math.min(40, Math.round(Number(horizonYears) || 10)));
-  const startEq = Math.max(0, Math.min(100, Number(currentEquityPct) || 0));
-  const finalEq = Math.min(startEq, Math.max(0, Math.min(100, Number(targetFinalEquityPct) || 20)));
-  const stepYears = Math.max(1, Math.min(years - 1, Math.round(Number(deRiskYears) || 3)));
-  const safeSIP = Math.max(0, Number(monthlySIP) || 0);
+  const rawYears = Number(horizonYears ?? 10);
+  const years = Math.max(2, Math.min(40, Math.round(Number.isFinite(rawYears) ? rawYears : 10)));
+  const rawStart = Number(currentEquityPct ?? 0);
+  const startEq = Math.max(0, Math.min(100, Number.isFinite(rawStart) ? rawStart : 0));
+  const rawFinal = Number(targetFinalEquityPct ?? 20);
+  const finalEq = Math.min(startEq, Math.max(0, Math.min(100, Number.isFinite(rawFinal) ? rawFinal : 20)));
+  const rawDeRisk = Number(deRiskYears ?? 3);
+  const stepYears = Math.max(1, Math.min(years - 1, Math.round(Number.isFinite(rawDeRisk) ? rawDeRisk : 3)));
+  const safeSIP = Math.max(0, Number(monthlySIP ?? 0) || 0);
 
   let glideBalance = 0;
   let staticBalance = 0;
@@ -540,11 +557,12 @@ export function computeGlidePath({
       staticBalance = (staticBalance + safeSIP) * (1 + sM);
     }
 
+    const roundedEq = Number(equityPct.toFixed(0));
     schedule.push({
       year,
       label: `Y${year}`,
-      equityPct: Number(equityPct.toFixed(0)),
-      defensivePct: Number(defensivePct.toFixed(0)),
+      equityPct: roundedEq,
+      defensivePct: 100 - roundedEq,
       glideValue: Math.round(glideBalance),
       staticValue: Math.round(staticBalance),
     });
@@ -579,8 +597,12 @@ export function computeFreshSIPRebalance({
     return { rows: [], totalShortfall: 0, monthsToRebalance: 0 };
   }
 
-  const value = Math.max(0, Number(totalPortfolioValue) || 0);
-  const sip = Math.max(1, Number(monthlySIP) || 1);
+  const value = Math.max(0, Number(totalPortfolioValue ?? 0) || 0);
+  const rawSip = Number(monthlySIP ?? 15_000);
+  const sip = Number.isFinite(rawSip) ? Math.max(0, rawSip) : 15_000;
+  if (sip <= 0) {
+    return { rows: [], totalShortfall: 0, monthsToRebalance: 0 };
+  }
   const curNorm = normalizeWeights(funds, currentWeights);
   const tgtNorm = normalizeWeights(funds, targetWeights);
 

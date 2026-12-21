@@ -126,7 +126,7 @@ export function computeMetrics(navData) {
       const mn=rets.reduce((a,b)=>a+b,0)/rets.length;
       const vr=rets.reduce((s,r)=>s+Math.pow(r-mn,2),0)/rets.length;
       m.volatility = parseFloat((Math.sqrt(vr)*Math.sqrt(252)*100).toFixed(2));
-      if (m['1Y']!==undefined) m.sharpe=parseFloat(((m['1Y']-RF)/m.volatility).toFixed(3));
+      if (m['1Y'] !== undefined && m.volatility > 0) m.sharpe = parseFloat(((m['1Y'] - RF) / m.volatility).toFixed(3));
     }
   }
 
@@ -150,9 +150,9 @@ export async function getAllSchemes() {
   return json.data || [];
 }
 
-export async function searchSchemes(query) {
+export async function searchSchemes(query, options = {}) {
   if (!query || query.length < 2) return [];
-  const json = await apiFetch(`/search?q=${encodeURIComponent(query)}`);
+  const json = await apiFetch(`/search?q=${encodeURIComponent(query)}`, options);
   return json.data || [];
 }
 
@@ -220,7 +220,14 @@ export async function getCategoryFunds(categoryName) {
 
 export async function getAMFINAV()  { return {}; }
 export async function getSchemeInfo() { return null; }
-export async function getMarketPE() { return null; }
+export async function getMarketPE() {
+  try {
+    const json = await apiFetch('/market-pe');
+    return json.data || null;
+  } catch {
+    return null;
+  }
+}
 export async function checkHealth() {
   try {
     const json = await apiFetch('/health');

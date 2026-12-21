@@ -12,7 +12,6 @@ import compression from 'compression';
 import { readFileSync, writeFileSync, existsSync } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { execFileSync } from 'child_process';
 import { isCopilotAvailable, stopCopilot } from './copilotClient.js';
 import {
   dispatchAIChat,
@@ -47,32 +46,52 @@ if (existsSync(envFilePath)) {
 }
 
 // ─── Environment Configuration ───────────────────────────────────────────────
+const parseIntSafe = (val, fallback) => {
+  const n = parseInt(val, 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+const parseFloatSafe = (val, fallback) => {
+  const n = parseFloat(val);
+  return Number.isFinite(n) ? n : fallback;
+};
+
 const CONFIG = {
   HOST: process.env.HOST || '0.0.0.0',
-  PORT: parseInt(process.env.PORT || '3002', 10),
+  PORT: parseIntSafe(process.env.PORT, 3002),
   CORS_ORIGIN: process.env.CORS_ORIGIN || '*',
-  CACHE_MAX_SIZE: parseInt(process.env.CACHE_MAX_SIZE || '10000', 10),
-  CACHE_EVICT_TO: parseInt(process.env.CACHE_EVICT_TO || '8000', 10),
-  SCHEME_TTL_MS: parseInt(process.env.SCHEME_TTL_MS || String(24 * 60 * 60 * 1000), 10),
-  MASTER_TTL_MS: parseInt(process.env.MASTER_TTL_MS || String(24 * 60 * 60 * 1000), 10),
-  RATE_PER_SECOND: parseInt(process.env.RATE_PER_SECOND || '10', 10),
-  RATE_PER_MINUTE: parseInt(process.env.RATE_PER_MINUTE || '200', 10),
-  RISK_FREE_RATE: parseFloat(process.env.RISK_FREE_RATE || '6.5'),
-  FETCH_TIMEOUT_MS: parseInt(process.env.FETCH_TIMEOUT_MS || '20000', 10),
+  CACHE_MAX_SIZE: parseIntSafe(process.env.CACHE_MAX_SIZE, 10000),
+  CACHE_EVICT_TO: parseIntSafe(process.env.CACHE_EVICT_TO, 8000),
+  SCHEME_TTL_MS: parseIntSafe(process.env.SCHEME_TTL_MS, 24 * 60 * 60 * 1000),
+  MASTER_TTL_MS: parseIntSafe(process.env.MASTER_TTL_MS, 24 * 60 * 60 * 1000),
+  RATE_PER_SECOND: parseIntSafe(process.env.RATE_PER_SECOND, 10),
+  RATE_PER_MINUTE: parseIntSafe(process.env.RATE_PER_MINUTE, 200),
+  RISK_FREE_RATE: parseFloatSafe(process.env.RISK_FREE_RATE, 6.5),
+  FETCH_TIMEOUT_MS: parseIntSafe(process.env.FETCH_TIMEOUT_MS, 20000),
   SERVE_STATIC: process.env.SERVE_STATIC === 'true',
 };
 
 const app = express();
+app.set('trust proxy', 1);
+
+const allowedOrigins = CONFIG.CORS_ORIGIN === '*'
+  ? true
+  : CONFIG.CORS_ORIGIN.split(',').map(o => o.trim()).filter(Boolean);
 
 // ─── CORS (restricted) ──────────────────────────────────────────────────────
 app.use(cors({
-  origin: CONFIG.CORS_ORIGIN === '*' ? true : CONFIG.CORS_ORIGIN.split(','),
+  origin: allowedOrigins,
   methods: ['GET', 'POST'],
   allowedHeaders: ['Content-Type', 'x-ai-api-key'],
   maxAge: 86400,
 }));
 app.use(compression());
-app.use(express.json());
+app.use(express.json({ limit: '512kb' }));
+app.use((err, _req, res, next) => {
+  if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large' || err instanceof SyntaxError)) {
+    return res.status(err.status || 400).json({ success: false, error: 'Invalid or oversized JSON payload.' });
+  }
+  return next(err);
+});
 
 // ─── Request Logging Middleware ──────────────────────────────────────────────
 app.use((req, _res, next) => {
@@ -118,14 +137,15 @@ app.use('/api', clientRateLimiter(120));
 
 // ─── Multi-layer Cache ───────────────────────────────────────────────────────
 const _cache = new Map();
-let _cacheVersion = 0;
 const _cacheStats = { hits: 0, misses: 0, staleHits: 0, sets: 0, evictions: 0 };
 
 function cacheGet(key) {
   const entry = _cache.get(key);
   if (!entry) { _cacheStats.misses++; return null; }
-  if (Date.now() > entry.expiry) {
-    if (Date.now() < entry.expiry + (entry.ttl || 60000) * 4) {
+  const now = Date.now();
+  if (now > entry.expiry) {
+    const staleGrace = Math.min(entry.ttl || 60000, 15 * 60 * 1000);
+    if (now < entry.expiry + staleGrace) {
       _cacheStats.staleHits++;
       return entry.data;
     }
@@ -133,7 +153,7 @@ function cacheGet(key) {
   }
   _cacheStats.hits++;
   entry.accessCount = (entry.accessCount || 0) + 1;
-  entry.lastAccess = Date.now();
+  entry.lastAccess = now;
   // Move to end for LRU ordering (Map preserves insertion order)
   _cache.delete(key);
   _cache.set(key, entry);
@@ -142,15 +162,18 @@ function cacheGet(key) {
 
 function cacheGetStale(key) {
   const entry = _cache.get(key);
-  if (entry) { _cacheStats.staleHits++; return entry.data; }
-  return null;
+  if (!entry) return null;
+  const maxStaleAge = Math.max((entry.ttl || 60000) * 2, 2 * 60 * 60 * 1000);
+  if (Date.now() > entry.expiry + maxStaleAge) return null;
+  _cacheStats.staleHits++;
+  return entry.data;
 }
 
 function cacheSet(key, data, ttlMs = 60000) {
-  _cacheVersion++;
   _cacheStats.sets++;
   const now = Date.now();
-  _cache.set(key, { data, expiry: now + ttlMs, ttl: ttlMs, ver: _cacheVersion, createdAt: now, accessCount: 0, lastAccess: now });
+  if (_cache.has(key)) _cache.delete(key);
+  _cache.set(key, { data, expiry: now + ttlMs, ttl: ttlMs, createdAt: now, accessCount: 0, lastAccess: now });
   // LRU eviction: delete oldest entries (first in Map)
   if (_cache.size > CONFIG.CACHE_MAX_SIZE) {
     const iter = _cache.keys();
@@ -281,27 +304,29 @@ function restoreCacheSnapshot() {
 let _server = null;
 let _shuttingDown = false;
 
-function gracefulShutdown(signal) {
+async function gracefulShutdown(signal) {
   if (_shuttingDown) return;
   _shuttingDown = true;
   console.log(`\n${signal} — shutting down gracefully…`);
-  
+
   if (AI_PROVIDER === 'copilot') {
-    // Fire and forget since we are inside a callback
-    stopCopilot().catch(e => console.warn(`Copilot stop error: ${e.message}`));
+    try {
+      await stopCopilot();
+    } catch (e) {
+      console.warn(`Copilot stop error: ${e.message}`);
+    }
   }
-  
+
   saveCacheSnapshot();
   if (_server) {
     _server.close(() => {
       console.log('Server closed. Bye.');
       process.exit(0);
     });
-    // Force exit after 5s if connections don't drain
     setTimeout(() => {
       console.log('Force exit after timeout.');
       process.exit(0);
-    }, 5000);
+    }, 5000).unref();
   } else {
     process.exit(0);
   }
@@ -323,61 +348,77 @@ async function fetchGrowwSchemeInfo(schemeName) {
 
   const ck = `groww_info_${schemeName.toLowerCase().replace(/[^a-z0-9]/g, '_').slice(0, 80)}`;
   const cached = cacheGet(ck);
-  if (cached) return cached;
+  if (cached) return cached._miss ? null : cached;
 
   try {
-    // Step 1: Search Groww by scheme name (use first ~5 words to get good matches)
     const searchTerms = schemeName
       .replace(/\s*-\s*(Direct|Regular)\s*(Plan)?\s*-?\s*(Growth|IDCW|Dividend).*$/i, '')
       .trim()
       .slice(0, 80);
 
     const searchUrl = `${GROWW_SEARCH_BASE}?entity_type=scheme&q=${encodeURIComponent(searchTerms)}&size=5`;
-    const searchStdout = execFileSync('curl', [
-      '-s', '--http1.1', '--compressed',
-      '--max-time', '10',
-      '-H', 'User-Agent: Mozilla/5.0',
-      searchUrl,
-    ], { maxBuffer: 2 * 1024 * 1024, timeout: 15000 });
-
-    const searchResult = JSON.parse(searchStdout.toString().trim());
+    const searchRes = await fetch(searchUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!searchRes.ok) throw new Error(`Groww search HTTP ${searchRes.status}`);
+    const searchResult = await searchRes.json();
     const candidates = searchResult?.content || [];
-    if (candidates.length === 0) return null;
+    if (candidates.length === 0) {
+      cacheSet(ck, { _miss: true }, 15 * 60 * 1000);
+      return null;
+    }
 
-    // Find best match: prefer direct-growth if scheme name suggests it
-    const isDirectGrowth = /direct/i.test(schemeName) && /growth/i.test(schemeName);
-    const match = isDirectGrowth
-      ? (candidates.find(c => /direct.*growth/i.test(c.search_id)) || candidates[0])
-      : candidates[0];
+    const isDirect = /\bdirect\b/i.test(schemeName);
+    const isRegular = /\bregular\b/i.test(schemeName);
+    const isGrowth = /\bgrowth\b/i.test(schemeName);
+    let match = candidates[0];
+    if (isDirect) {
+      match = candidates.find(c => (isGrowth ? /direct.*growth/i : /direct/i).test(c.search_id)) || candidates[0];
+    } else if (isRegular) {
+      match = candidates.find(c => (isGrowth ? /regular.*growth/i : /regular/i).test(c.search_id))
+        || candidates.find(c => !/direct/i.test(c.search_id))
+        || candidates[0];
+    }
 
     const searchId = match.search_id;
-    if (!searchId) return null;
+    if (!searchId) {
+      cacheSet(ck, { _miss: true }, 15 * 60 * 1000);
+      return null;
+    }
 
     // Step 2: Fetch scheme detail from Groww
     const detailUrl = `${GROWW_DETAIL_BASE}/${encodeURIComponent(searchId)}`;
-    const detailStdout = execFileSync('curl', [
-      '-s', '--http1.1', '--compressed',
-      '--max-time', '10',
-      '-H', 'User-Agent: Mozilla/5.0',
-      detailUrl,
-    ], { maxBuffer: 5 * 1024 * 1024, timeout: 15000 });
+    const detailRes = await fetch(detailUrl, {
+      headers: { 'User-Agent': 'Mozilla/5.0', 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!detailRes.ok) throw new Error(`Groww detail HTTP ${detailRes.status}`);
+    const detail = await detailRes.json();
+    if (!detail || detail.error) {
+      cacheSet(ck, { _miss: true }, 15 * 60 * 1000);
+      return null;
+    }
 
-    const detail = JSON.parse(detailStdout.toString().trim());
-    if (!detail || detail.error) return null;
+    const parseGrowwNum = (v) => {
+      if (v === null || v === undefined || v === '') return null;
+      const n = parseFloat(String(v).replace(/,/g, ''));
+      return Number.isFinite(n) ? n : null;
+    };
 
     const info = {
-      expenseRatio: detail.expense_ratio ? parseFloat(detail.expense_ratio) : null,
-      aum: detail.aum ? parseFloat(detail.aum) : null, // in Crores
+      expenseRatio: parseGrowwNum(detail.expense_ratio),
+      aum: parseGrowwNum(detail.aum), // in Crores
       fundManager: detail.fund_manager || null,
       exitLoad: detail.exit_load || null,
       riskRating: detail.return_stats?.[0]?.risk || null,
       benchmark: detail.benchmark_name || detail.benchmark || null,
-      minInvestment: detail.min_investment_amount || null,
-      minSIP: detail.min_sip_investment || null,
+      minInvestment: detail.min_investment_amount ?? null,
+      minSIP: detail.min_sip_investment ?? null,
       launchDate: detail.launch_date || null,
       category: detail.category || null,
       subCategory: detail.sub_category || null,
-      growwRating: detail.groww_rating || null,
+      growwRating: detail.groww_rating ?? null,
       growwSearchId: searchId,
     };
 
@@ -405,6 +446,7 @@ async function fetchGrowwSchemeInfo(schemeName) {
     console.log(`[Groww] Fetched info for "${searchTerms}": TER=${info.expenseRatio}%, AUM=₹${info.aum}Cr`);
     return info;
   } catch (err) {
+    cacheSet(ck, { _miss: true }, 15 * 60 * 1000);
     console.warn(`[Groww] Failed for "${schemeName}": ${err.message?.substring(0, 80)}`);
     return null;
   }
@@ -420,33 +462,24 @@ function isValidSchemeCode(code) {
   return /^\d{1,10}$/.test(String(code));
 }
 
-function mfapiFetch(urlPath, timeoutMs = CONFIG.FETCH_TIMEOUT_MS) {
-  if (!mfapiLimiter.canProceed()) return Promise.reject(new Error('Rate limited'));
+async function mfapiFetch(urlPath, timeoutMs = CONFIG.FETCH_TIMEOUT_MS) {
+  if (!mfapiLimiter.canProceed()) throw new Error('Rate limited');
   const url = `${MFAPI_BASE}${urlPath}`;
-  const timeoutSec = String(Math.ceil(timeoutMs / 1000));
   try {
-    // SECURITY: Use execFileSync with array args to prevent shell injection
-    const stdout = execFileSync('curl', [
-      '-s', '--http1.1', '--compressed',
-      '--max-time', timeoutSec,
-      url,
-    ], {
-      maxBuffer: 10 * 1024 * 1024,
-      timeout: timeoutMs + 5000,
+    const response = await fetch(url, {
+      headers: { 'Accept': 'application/json', 'User-Agent': 'FundLens/1.0' },
+      signal: AbortSignal.timeout(timeoutMs),
     });
-    const text = stdout.toString().trim();
-    if (!text) throw new Error('Empty response');
-    return Promise.resolve(JSON.parse(text));
-  } catch (err) {
-    if (err.stdout && err.stdout.length > 0) {
-      try {
-        const text = err.stdout.toString().trim();
-        if (text.startsWith('[') || text.startsWith('{')) {
-          return Promise.resolve(JSON.parse(text));
-        }
-      } catch { /* ignore parse error */ }
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
     }
-    return Promise.reject(new Error(`mfapi fetch failed: ${err.message?.substring(0, 100)}`));
+    const parsed = await response.json();
+    if (urlPath.startsWith('/mf/') && (!parsed || !Array.isArray(parsed.data))) {
+      throw new Error('Invalid mfapi scheme payload');
+    }
+    return parsed;
+  } catch (err) {
+    throw new Error(`mfapi fetch failed: ${err.message?.substring(0, 100)}`);
   }
 }
 
@@ -475,17 +508,13 @@ function buildSchemeSearchIndex(masterList = []) {
   });
 }
 
-function fetchAMFIText() {
-  // SECURITY: execFileSync with array args
-  const stdout = execFileSync('curl', [
-    '-sL', '--http1.1', '--compressed',
-    '--max-time', '45',
-    'https://www.amfiindia.com/spages/NAVAll.txt',
-  ], {
-    maxBuffer: 20 * 1024 * 1024,
-    timeout: 50000,
+async function fetchAMFIText() {
+  const response = await fetch('https://www.amfiindia.com/spages/NAVAll.txt', {
+    headers: { 'User-Agent': 'FundLens/1.0' },
+    signal: AbortSignal.timeout(45000),
   });
-  return stdout.toString();
+  if (!response.ok) throw new Error(`AMFI HTTP ${response.status}`);
+  return await response.text();
 }
 
 function parseAMFIText(text) {
@@ -541,24 +570,27 @@ function parseAMFIText(text) {
 }
 
 async function getSchemeMaster() {
-  if (_schemeMaster && Date.now() < _schemeMasterExpiry) return _schemeMaster;
+  if (_schemeMaster && _amfiSchemeMap && Date.now() < _schemeMasterExpiry) return _schemeMaster;
 
   const ck = 'scheme_master';
-  const cached = cacheGet(ck);
-  if (cached) {
-    _schemeMaster = cached;
-    _schemeSearchIndex = buildSchemeSearchIndex(cached);
-    return cached;
+  const cachedMaster = cacheGet(ck);
+  const cachedNavAll = cacheGet('amfi_nav_all');
+  if (cachedMaster && cachedNavAll) {
+    _schemeMaster = cachedMaster;
+    _amfiSchemeMap = cachedNavAll;
+    _schemeSearchIndex = buildSchemeSearchIndex(cachedMaster);
+    _schemeMasterExpiry = Date.now() + CONFIG.MASTER_TTL_MS;
+    return cachedMaster;
   }
 
   return coalescedFetch(ck, async () => {
     console.log('[AMFI] Fetching scheme master from NAVAll.txt…');
     let text;
     try {
-      text = fetchAMFIText();
-    } catch (err) {
+      text = await fetchAMFIText();
+    } catch {
       console.log('[AMFI] First attempt failed, retrying…');
-      try { text = fetchAMFIText(); } catch (e2) {
+      try { text = await fetchAMFIText(); } catch (e2) {
         throw new Error(`AMFI fetch failed after retry: ${e2.message?.substring(0, 80)}`);
       }
     }
@@ -792,7 +824,7 @@ function getBenchmarkCode(meta) {
 }
 
 async function fetchBenchmarkNAV(benchmarkCode) {
-  const ck = `scheme_${benchmarkCode}`;
+  const ck = `benchmark_${benchmarkCode}`;
   const cached = cacheGet(ck);
   if (cached) return cached;
   console.log(`[Benchmark] Fetching benchmark ${benchmarkCode}…`);
@@ -1006,6 +1038,7 @@ app.get('/api/search', async (req, res) => {
     await getSchemeMaster();
     // Strip hyphens, dots, etc. so 'mid-cap' or 'S.B.I' don't break matching
     const ultraCleanTerms = q.replace(/[^a-z0-9\s]/g, '').split(/\s+/).filter(Boolean);
+    if (ultraCleanTerms.length === 0) return res.json({ success: true, data: [] });
     const searchIndex = _schemeSearchIndex || [];
 
     const matched = [];
@@ -1037,107 +1070,99 @@ app.get('/api/search', async (req, res) => {
   }
 });
 
+async function getEnrichedScheme(code) {
+  const ck = `scheme_${code}`;
+  const cached = cacheGet(ck);
+  if (cached) {
+    let dirty = false;
+    if (!cached.metrics && Array.isArray(cached.data)) {
+      cached.metrics = computeMetrics(cached.data);
+      dirty = true;
+    }
+
+    const needsBenchmark = cached.metrics && cached.metrics.alpha == null && getBenchmarkCode(cached.meta || {}) !== null;
+    if (needsBenchmark) {
+      try {
+        const benchmarkCode = getBenchmarkCode(cached.meta || {});
+        const benchData = String(benchmarkCode) === String(code)
+          ? cached
+          : await fetchBenchmarkNAV(benchmarkCode);
+        if (benchData?.data) {
+          const bm = computeBenchmarkMetrics(cached.data, benchData.data, CONFIG.RISK_FREE_RATE);
+          Object.assign(cached.metrics, bm);
+          dirty = true;
+        }
+      } catch (e) {
+        console.warn(`[Benchmark] Backfill failed for ${code}: ${e.message?.substring(0, 80)}`);
+      }
+    }
+
+    const needsGroww = cached.metrics && cached.metrics.expenseRatio === undefined && !cached.growwInfo;
+    if (needsGroww && cached.meta?.scheme_name) {
+      try {
+        const growwInfo = await fetchGrowwSchemeInfo(cached.meta.scheme_name);
+        if (growwInfo) {
+          cached.growwInfo = growwInfo;
+          if (growwInfo.expenseRatio !== null) cached.metrics.expenseRatio = growwInfo.expenseRatio;
+          if (growwInfo.aum !== null) cached.metrics.aum = growwInfo.aum;
+          dirty = true;
+        }
+      } catch (e) {
+        console.warn(`[Groww] Backfill failed for ${code}: ${e.message?.substring(0, 80)}`);
+      }
+    }
+
+    if (dirty) cacheSet(ck, cached, CONFIG.SCHEME_TTL_MS);
+    return cached;
+  }
+
+  return coalescedFetch(ck, async () => {
+    return mfapiBreaker.execute(
+      async () => {
+        console.log(`[mfapi] Fetching scheme ${code}…`);
+        const result = await mfapiFetch(`/mf/${code}`);
+        result.metrics = computeMetrics(result.data);
+
+        const benchmarkCode = getBenchmarkCode(result.meta || {});
+        const [benchRes, growwRes] = await Promise.allSettled([
+          benchmarkCode
+            ? (String(benchmarkCode) === String(code) ? Promise.resolve(result) : fetchBenchmarkNAV(benchmarkCode))
+            : Promise.resolve(null),
+          fetchGrowwSchemeInfo(result.meta?.scheme_name || ''),
+        ]);
+
+        if (benchRes.status === 'fulfilled' && benchRes.value?.data) {
+          const bm = computeBenchmarkMetrics(result.data, benchRes.value.data, CONFIG.RISK_FREE_RATE);
+          Object.assign(result.metrics, bm);
+        } else if (benchRes.status === 'rejected') {
+          console.warn(`[Benchmark] Failed for ${code}: ${benchRes.reason?.message?.substring(0, 80)}`);
+        }
+
+        if (growwRes.status === 'fulfilled' && growwRes.value) {
+          const growwInfo = growwRes.value;
+          result.growwInfo = growwInfo;
+          if (growwInfo.expenseRatio !== null) result.metrics.expenseRatio = growwInfo.expenseRatio;
+          if (growwInfo.aum !== null) result.metrics.aum = growwInfo.aum;
+        } else if (growwRes.status === 'rejected') {
+          console.warn(`[Groww] Enrichment failed for ${code}: ${growwRes.reason?.message?.substring(0, 80)}`);
+        }
+
+        cacheSet(ck, result, CONFIG.SCHEME_TTL_MS);
+        return result;
+      },
+      () => { const s = cacheGetStale(ck); if (s) return s; throw new Error(`Scheme ${code} unavailable`); }
+    );
+  });
+}
+
 // Scheme detail (NAV history + metrics)
 app.get('/api/scheme/:code', async (req, res) => {
   try {
     const code = req.params.code;
-    // INPUT VALIDATION: scheme code must be numeric
     if (!isValidSchemeCode(code)) {
       return res.status(400).json({ success: false, error: 'Invalid scheme code. Must be a positive integer.' });
     }
-
-    const ck = `scheme_${code}`;
-    const cached = cacheGet(ck);
-    if (cached) {
-      let dirty = false;
-
-      // Backfill benchmark metrics if missing for an equity fund (stale cache from before benchmark feature)
-      const needsBenchmark = cached.metrics && cached.metrics.alpha === null && getBenchmarkCode(cached.meta || {}) !== null;
-      if (needsBenchmark) {
-        try {
-          const benchmarkCode = getBenchmarkCode(cached.meta || {});
-          const benchData = String(benchmarkCode) === code
-            ? cached
-            : await fetchBenchmarkNAV(benchmarkCode);
-          if (benchData?.data) {
-            const bm = computeBenchmarkMetrics(cached.data, benchData.data, CONFIG.RISK_FREE_RATE);
-            Object.assign(cached.metrics, bm);
-            dirty = true;
-            console.log(`[Benchmark] Backfilled for cached scheme ${code}: alpha=${bm.alpha}`);
-          }
-        } catch (e) {
-          console.warn(`[Benchmark] Backfill failed for ${code}: ${e.message?.substring(0, 80)}`);
-        }
-      }
-
-      // Backfill Groww data (expense ratio, AUM) if missing
-      const needsGroww = cached.metrics && cached.metrics.expenseRatio === undefined && !cached.growwInfo;
-      if (needsGroww && cached.meta?.scheme_name) {
-        try {
-          const growwInfo = await fetchGrowwSchemeInfo(cached.meta.scheme_name);
-          if (growwInfo) {
-            cached.growwInfo = growwInfo;
-            if (growwInfo.expenseRatio !== null) cached.metrics.expenseRatio = growwInfo.expenseRatio;
-            if (growwInfo.aum !== null) cached.metrics.aum = growwInfo.aum;
-            dirty = true;
-            console.log(`[Groww] Backfilled for cached scheme ${code}: TER=${growwInfo.expenseRatio}%, AUM=₹${growwInfo.aum}Cr`);
-          }
-        } catch (e) {
-          console.warn(`[Groww] Backfill failed for ${code}: ${e.message?.substring(0, 80)}`);
-        }
-      }
-
-      if (dirty) cacheSet(ck, cached, CONFIG.SCHEME_TTL_MS);
-      setCacheHeaders(res, 1800);
-      return res.json({ success: true, data: cached });
-    }
-
-    const data = await coalescedFetch(ck, async () => {
-      return mfapiBreaker.execute(
-        async () => {
-          console.log(`[mfapi] Fetching scheme ${code}…`);
-          const result = await mfapiFetch(`/mf/${code}`);
-          result.metrics = computeMetrics(result.data);
-
-          // Benchmark comparison (Alpha, Beta, R², Treynor)
-          try {
-            const benchmarkCode = getBenchmarkCode(result.meta || {});
-            if (benchmarkCode) {
-              let benchData;
-              if (String(benchmarkCode) === String(code)) {
-                benchData = result; // Fund IS the benchmark
-              } else {
-                benchData = await fetchBenchmarkNAV(benchmarkCode);
-              }
-              if (benchData?.data) {
-                const bm = computeBenchmarkMetrics(result.data, benchData.data, CONFIG.RISK_FREE_RATE);
-                Object.assign(result.metrics, bm);
-              }
-            }
-          } catch (e) {
-            console.warn(`[Benchmark] Failed for ${code}: ${e.message?.substring(0, 80)}`);
-          }
-
-          // Enrich with expense ratio + AUM from Groww (non-blocking)
-          try {
-            const growwInfo = await fetchGrowwSchemeInfo(result.meta?.scheme_name || '');
-            if (growwInfo) {
-              result.growwInfo = growwInfo;
-              // Also inject key fields into metrics for easy frontend access
-              if (growwInfo.expenseRatio !== null) result.metrics.expenseRatio = growwInfo.expenseRatio;
-              if (growwInfo.aum !== null) result.metrics.aum = growwInfo.aum;
-            }
-          } catch (e) {
-            console.warn(`[Groww] Enrichment failed for ${code}: ${e.message?.substring(0, 80)}`);
-          }
-
-          cacheSet(ck, result, CONFIG.SCHEME_TTL_MS);
-          return result;
-        },
-        () => { const s = cacheGetStale(ck); if (s) return s; throw new Error(`Scheme ${code} unavailable`); }
-      );
-    });
-
+    const data = await getEnrichedScheme(code);
     setCacheHeaders(res, 1800);
     res.json({ success: true, data });
   } catch (e) {
@@ -1148,11 +1173,10 @@ app.get('/api/scheme/:code', async (req, res) => {
 // Batch compare
 app.get('/api/compare', async (req, res) => {
   try {
-    const codes = sanitizeQuery(req.query.codes, 300).split(',').map(c => c.trim()).filter(Boolean);
+    const codes = [...new Set(sanitizeQuery(req.query.codes, 300).split(',').map(c => c.trim()).filter(Boolean))];
     if (codes.length === 0) return res.status(400).json({ success: false, error: 'codes required' });
     if (codes.length > 25) return res.status(400).json({ success: false, error: 'Max 25 schemes' });
 
-    // Validate all codes
     for (const code of codes) {
       if (!isValidSchemeCode(code)) {
         return res.status(400).json({ success: false, error: `Invalid scheme code: ${code}` });
@@ -1160,32 +1184,23 @@ app.get('/api/compare', async (req, res) => {
     }
 
     const results = [];
+    const errors = [];
     const BATCH_SIZE = 5;
     for (let i = 0; i < codes.length; i += BATCH_SIZE) {
       const batchCodes = codes.slice(i, i + BATCH_SIZE);
-      const batchPromises = batchCodes.map(async (code) => {
-        const ck = `scheme_${code}`;
-        const cached = cacheGet(ck);
-        if (cached) return cached;
-
-        const data = await mfapiFetch(`/mf/${code}`);
-        data.metrics = computeMetrics(data.data);
-        cacheSet(ck, data, CONFIG.SCHEME_TTL_MS);
-        return data;
-      });
-
-      const batchResults = await Promise.allSettled(batchPromises);
-      batchResults.forEach(r => {
+      const allCached = batchCodes.every(c => Boolean(cacheGet(`scheme_${c}`)));
+      const batchResults = await Promise.allSettled(batchCodes.map(code => getEnrichedScheme(code)));
+      batchResults.forEach((r, idx) => {
         if (r.status === 'fulfilled') results.push(r.value);
+        else errors.push({ code: batchCodes[idx], error: r.reason?.message || 'Failed to load scheme' });
       });
-      // Small pause between batches if not the last batch to be polite
-      if (i + BATCH_SIZE < codes.length) {
-        await new Promise(r => setTimeout(r, 200));
+      if (!allCached && i + BATCH_SIZE < codes.length) {
+        await new Promise(r => setTimeout(r, 50));
       }
     }
 
     setCacheHeaders(res, 900);
-    res.json({ success: true, data: results });
+    res.json({ success: true, data: results, ...(errors.length > 0 ? { errors } : {}) });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
   }
@@ -1247,16 +1262,16 @@ async function fetchNiftyPE() {
   if (cached) return cached;
 
   try {
-    const stdout = execFileSync('curl', [
-      '-s', '--http1.1', '--compressed',
-      '--max-time', '10',
-      '-H', 'User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
-      '-H', 'Accept: application/json',
-      '-H', 'Referer: https://www.nseindia.com/',
-      'https://www.nseindia.com/api/allIndices',
-    ], { maxBuffer: 2 * 1024 * 1024, timeout: 15000 });
-
-    const result = JSON.parse(stdout.toString().trim());
+    const response = await fetch('https://www.nseindia.com/api/allIndices', {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36',
+        'Accept': 'application/json',
+        'Referer': 'https://www.nseindia.com/',
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) throw new Error(`NSE HTTP ${response.status}`);
+    const result = await response.json();
     const indices = result?.data || [];
     const nifty50 = indices.find(idx => idx.index === 'NIFTY 50' || idx.indexSymbol === 'NIFTY 50');
 
@@ -1323,6 +1338,11 @@ function aiRateLimit(ip) {
     _aiRateBuckets.set(ip, bucket);
   }
   bucket.count++;
+  if (_aiRateBuckets.size > 1000) {
+    for (const [key, val] of _aiRateBuckets.entries()) {
+      if (now - val.start > 120000) _aiRateBuckets.delete(key);
+    }
+  }
   return bucket.count <= 15;
 }
 
@@ -1494,13 +1514,7 @@ _server = app.listen(CONFIG.PORT, CONFIG.HOST, () => {
   (async () => {
     for (let i = 0; i < POPULAR_WARM_CODES.length; i += 4) {
       const batch = POPULAR_WARM_CODES.slice(i, i + 4);
-      await Promise.allSettled(batch.map(async (code) => {
-        const ck = `scheme_${code}`;
-        if (cacheGet(ck)) return;
-        const data = await mfapiFetch(`/mf/${code}`);
-        data.metrics = computeMetrics(data.data);
-        cacheSet(ck, data, CONFIG.SCHEME_TTL_MS);
-      }));
+      await Promise.allSettled(batch.map(code => getEnrichedScheme(code)));
       if (i + 4 < POPULAR_WARM_CODES.length) {
         await new Promise(r => setTimeout(r, 300));
       }

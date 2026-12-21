@@ -125,13 +125,16 @@ export default function Compare() {
     setLoading(true);
     try {
       const data = await getSchemeDetails(code);
-      const idx = colorIdx ?? fundsRef.current.length;
       setFunds(prev => {
         if (prev.find(f => String(f.code) === String(code))) return prev;
+        const usedColors = new Set(prev.map(f => f.color));
+        const nextColor = colorIdx !== undefined
+          ? FUND_COLORS[colorIdx % FUND_COLORS.length]
+          : (FUND_COLORS.find(c => !usedColors.has(c)) || FUND_COLORS[prev.length % FUND_COLORS.length]);
         return [...prev, {
           code,
           ...data,
-          color: FUND_COLORS[idx % FUND_COLORS.length],
+          color: nextColor,
         }];
       });
       // Update URL
@@ -143,8 +146,10 @@ export default function Compare() {
       });
     } catch (err) {
       console.error('Add fund failed:', err);
+    } finally {
+      pendingCodes.current.delete(String(code));
+      setLoading(false);
     }
-    setLoading(false);
     clearSearch();
   }, [setSearchParams, clearSearch]);
 
@@ -192,9 +197,9 @@ export default function Compare() {
 
   const urlCodesParam = searchParams.get('codes') || '';
 
-  // Sync funds state with URL ?codes= (supports initial load, PopularComparisons links, and Back/Forward)
+  // Sync funds state with URL ?codes= (supports initial load, PopularComparisons links, StrictMode, and Back/Forward)
   useEffect(() => {
-    const urlCodes = urlCodesParam.split(',').map(c => c.trim()).filter(Boolean).slice(0, 5);
+    const urlCodes = [...new Set(urlCodesParam.split(',').map(c => c.trim()).filter(Boolean))].slice(0, 5);
     const urlSet = new Set(urlCodes);
 
     setFunds(prev => {
@@ -204,13 +209,14 @@ export default function Compare() {
 
     if (urlCodes.length === 0) return;
 
+    const pending = pendingCodes.current;
     const missing = urlCodes.filter(
-      c => !fundsRef.current.some(f => String(f.code) === c) && !pendingCodes.current.has(c)
+      c => !fundsRef.current.some(f => String(f.code) === c) && !pending.has(c)
     );
     if (missing.length === 0) return;
 
     let cancelled = false;
-    missing.forEach(c => pendingCodes.current.add(c));
+    missing.forEach(c => pending.add(c));
     setLoading(true);
 
     batchCompare(missing)
@@ -223,15 +229,18 @@ export default function Compare() {
         );
         setFunds(prev => {
           const existing = new Set(prev.map(f => String(f.code)));
+          const usedColors = new Set(prev.map(f => f.color));
           const added = [];
-          urlCodes.forEach((code, idx) => {
+          urlCodes.forEach((code) => {
             if (existing.has(code)) return;
             const data = byCode.get(code);
             if (!data) return;
+            const nextColor = FUND_COLORS.find(c => !usedColors.has(c)) || FUND_COLORS[(prev.length + added.length) % FUND_COLORS.length];
+            usedColors.add(nextColor);
             added.push({
               code,
               ...data,
-              color: FUND_COLORS[idx % FUND_COLORS.length],
+              color: nextColor,
             });
           });
           if (added.length === 0) return prev;
@@ -242,11 +251,14 @@ export default function Compare() {
         console.error('Batch compare failed:', err);
       })
       .finally(() => {
-        missing.forEach(c => pendingCodes.current.delete(c));
+        missing.forEach(c => pending.delete(c));
         if (!cancelled) setLoading(false);
       });
 
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      missing.forEach(c => pending.delete(c));
+    };
   }, [urlCodesParam]);
 
   function removeFund(code) {

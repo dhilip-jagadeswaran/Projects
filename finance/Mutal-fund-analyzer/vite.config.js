@@ -29,7 +29,7 @@ export default defineConfig({
   },
   server: {
     host: true,           // bind to 0.0.0.0 so port forwarding can reach it
-    allowedHosts: 'all',  // allow devtunnels.ms, ngrok, any forwarded domain
+    allowedHosts: true,  // allow devtunnels.ms, ngrok, any forwarded domain
     proxy: {
       '/api': {
         target: 'http://localhost:3002',

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { motion } from 'framer-motion';
-import { TrendingUp, PieChart, IndianRupee, Calendar, Target, Shield, Layers } from 'lucide-react';
+import { TrendingUp, PieChart, IndianRupee, Target, Shield, Layers } from 'lucide-react';
 
 /**
  * SIP Future Value calculator
@@ -34,24 +34,34 @@ const CATEGORY_COLORS = [
  * @param {object} plan - { totalSIP, horizonYears, allocations: [{ category, pct, assumedCAGR }] }
  */
 export default function PortfolioPlanCard({ plan }) {
-  const { totalSIP = 10000, horizonYears = 5, allocations = [], riskLevel, diversificationScore } = plan;
+  const safePlan = plan && typeof plan === 'object' ? plan : {};
+  const totalSIP = Number.isFinite(Number(safePlan.totalSIP)) && Number(safePlan.totalSIP) > 0 ? Number(safePlan.totalSIP) : 10000;
+  const horizonYears = Number.isFinite(Number(safePlan.horizonYears)) && Number(safePlan.horizonYears) > 0 ? Number(safePlan.horizonYears) : 5;
+  const { riskLevel, diversificationScore } = safePlan;
 
   const projections = useMemo(() => {
-    return allocations.map((a, i) => {
-      const sipAmount = Math.round(totalSIP * a.pct / 100);
-      const totalInvested = sipAmount * 12 * horizonYears;
-      const futureValue = sipFutureValue(sipAmount, a.assumedCAGR || 12, horizonYears);
-      const gains = futureValue - totalInvested;
-      return {
-        ...a,
-        sipAmount,
-        totalInvested,
-        futureValue,
-        gains,
-        color: CATEGORY_COLORS[i % CATEGORY_COLORS.length],
-      };
-    });
-  }, [allocations, totalSIP, horizonYears]);
+    const list = Array.isArray(plan?.allocations) ? plan.allocations : [];
+    return list
+      .filter(a => a && typeof a === 'object')
+      .map((a, i) => {
+        const pct = Number.isFinite(Number(a.pct)) ? Math.max(0, Number(a.pct)) : 0;
+        const assumedCAGR = Number.isFinite(Number(a.assumedCAGR)) ? Number(a.assumedCAGR) : 12;
+        const sipAmount = Math.round((totalSIP * pct) / 100);
+        const totalInvested = sipAmount * 12 * horizonYears;
+        const futureValue = sipFutureValue(sipAmount, assumedCAGR, horizonYears);
+        const gains = futureValue - totalInvested;
+        return {
+          ...a,
+          pct,
+          assumedCAGR,
+          sipAmount,
+          totalInvested,
+          futureValue,
+          gains,
+          color: CATEGORY_COLORS[i % CATEGORY_COLORS.length],
+        };
+      });
+  }, [plan, totalSIP, horizonYears]);
 
   const totalInvested = projections.reduce((s, p) => s + p.totalInvested, 0);
   const totalFutureValue = projections.reduce((s, p) => s + p.futureValue, 0);
@@ -67,6 +77,8 @@ export default function PortfolioPlanCard({ plan }) {
     }
     return Object.entries(map).sort((a, b) => b[1] - a[1]);
   }, [projections]);
+
+  if (projections.length === 0) return null;
 
   return (
     <motion.div
@@ -168,13 +180,13 @@ export default function PortfolioPlanCard({ plan }) {
                 <div className="flex-1 bg-bg-primary rounded-full h-1.5 overflow-hidden">
                   <motion.div
                     initial={{ width: 0 }}
-                    animate={{ width: `${Math.min((p.futureValue / p.totalInvested) * 40, 100)}%` }}
+                    animate={{ width: `${p.totalInvested > 0 ? Math.max(0, Math.min((p.futureValue / p.totalInvested) * 40, 100)) : 0}%` }}
                     transition={{ delay: 0.4 + i * 0.1, duration: 0.8 }}
                     className={`h-full rounded-full ${p.color.bar}`}
                   />
                 </div>
                 <span className="text-[0.55rem] font-semibold text-accent-green shrink-0">
-                  +{((p.gains / p.totalInvested) * 100).toFixed(0)}%
+                  {p.totalInvested > 0 ? `${p.gains >= 0 ? '+' : ''}${((p.gains / p.totalInvested) * 100).toFixed(0)}%` : '0%'}
                 </span>
               </div>
               <div className="text-[0.5rem] text-text-muted mt-1">
@@ -226,13 +238,13 @@ export default function PortfolioPlanCard({ plan }) {
             <div className="flex items-center justify-center gap-1 text-[0.6rem] text-text-muted mb-0.5">
               <PieChart className="w-3 h-3" /> Gains
             </div>
-            <div className="text-sm font-bold text-accent-amber">+{overallReturn}%</div>
+            <div className="text-sm font-bold text-accent-amber">{Number(overallReturn) >= 0 ? '+' : ''}{overallReturn}%</div>
           </div>
         </div>
       </div>
 
-      <p className="text-[0.5rem] text-text-muted text-center py-1.5 opacity-50">
-        Projections use assumed CAGR from historical data. Actual returns may vary.
+      <p className="text-[0.5rem] text-text-muted text-center py-1.5 opacity-60">
+        Educational projection using assumed CAGR — not SEBI-registered investment advice. Actual returns may vary.
       </p>
     </motion.div>
   );

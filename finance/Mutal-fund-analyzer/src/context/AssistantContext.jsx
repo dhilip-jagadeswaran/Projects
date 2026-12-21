@@ -193,7 +193,8 @@ export function AssistantProvider({ children }) {
 
   const providers = useMemo(() => {
     return serverProviders.map((provider) => {
-      const localKey = settings.apiKeys[provider.id]?.trim() || '';
+      const rawKey = settings.apiKeys[provider.id];
+      const localKey = typeof rawKey === 'string' ? rawKey.trim() : '';
       const conn = settings.connections[provider.id];
       const hasLocalKey = Boolean(localKey);
       const isServerReady = Boolean(provider.serverConfigured);
@@ -274,7 +275,10 @@ export function AssistantProvider({ children }) {
   const saveProviderConnection = useCallback(({ providerId, apiKey, model, source, latencyMs }) => {
     setSettings(prev => {
       const nextKeys = { ...prev.apiKeys };
-      if (typeof apiKey === 'string' && apiKey.trim()) {
+      const effectiveSource = source || (typeof apiKey === 'string' && apiKey.trim() ? 'browser' : 'server');
+      if (effectiveSource === 'server' || apiKey === '') {
+        delete nextKeys[providerId];
+      } else if (typeof apiKey === 'string' && apiKey.trim()) {
         nextKeys[providerId] = apiKey.trim();
       }
       const nextModels = model
@@ -291,7 +295,7 @@ export function AssistantProvider({ children }) {
           ...prev.connections,
           [providerId]: {
             connected: true,
-            source: source || (apiKey?.trim() ? 'browser' : 'server'),
+            source: effectiveSource,
             model: model || prev.selectedModels[providerId] || null,
             latencyMs: latencyMs ?? null,
             testedAt: new Date().toISOString(),
@@ -309,8 +313,8 @@ export function AssistantProvider({ children }) {
         enabled: true,
         activeProviderId: 'copilot',
         bridge: {
-          url: bridgeUrl.trim(),
-          token: bridgeToken.trim(),
+          url: String(bridgeUrl || '').trim(),
+          token: String(bridgeToken || '').trim(),
           models: Array.isArray(models) ? models : [],
         },
         selectedModels: { ...prev.selectedModels, copilot: nextModel },

@@ -43,8 +43,10 @@ export async function saveHolding(holding) {
         }
         
         const request = store.put(holding);
-        request.onsuccess = () => resolve(holding);
         request.onerror = () => reject(request.error);
+        tx.oncomplete = () => resolve(holding);
+        tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+        tx.onerror = () => reject(tx.error);
     });
 }
 
@@ -53,9 +55,10 @@ export async function deleteHolding(id) {
     return new Promise((resolve, reject) => {
         const tx = db.transaction(STORE_NAME, 'readwrite');
         const store = tx.objectStore(STORE_NAME);
-        const request = store.delete(id);
-        request.onsuccess = () => resolve();
-        request.onerror = () => reject(request.error);
+        store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error || new Error('Transaction aborted'));
+        tx.onerror = () => reject(tx.error);
     });
 }
 
@@ -84,25 +87,38 @@ export async function importPortfolioJSON(userId, file) {
                     throw new Error("Invalid JSON format. Expected an array of holdings.");
                 }
 
+                // Validate all records before deleting existing holdings
+                const normalized = data.map((item, idx) => {
+                    if (!item || typeof item !== 'object') {
+                        throw new Error(`Invalid holding at index ${idx}`);
+                    }
+                    const schemeCode = item.schemeCode ?? item.code;
+                    if (!schemeCode) {
+                        throw new Error(`Holding at index ${idx} is missing schemeCode`);
+                    }
+                    return {
+                        ...item,
+                        id: `${userId}_${schemeCode}_${Date.now()}_${idx}`,
+                        userId,
+                    };
+                });
+
                 const db = await openDB();
-                // Overwrite behavior: Delete old holdings for this user first
                 const oldHoldings = await getHoldings(userId);
                 
                 const tx = db.transaction(STORE_NAME, 'readwrite');
                 const store = tx.objectStore(STORE_NAME);
                 
-                // Clear old
                 for (const old of oldHoldings) {
                     store.delete(old.id);
                 }
                 
-                // Insert new (ensuring they correspond to the current user to avoid data leaking)
-                for (const holding of data) {
-                    holding.userId = userId; // Force assign to current user
+                for (const holding of normalized) {
                     store.put(holding);
                 }
 
                 tx.oncomplete = () => resolve();
+                tx.onabort = () => reject(tx.error || new Error('Import aborted'));
                 tx.onerror = () => reject(tx.error);
             } catch (err) {
                 reject(err);

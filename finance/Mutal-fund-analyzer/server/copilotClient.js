@@ -18,11 +18,8 @@ const RESPONSE_TIMEOUT = 60_000;
 // Singleton client — reused across requests
 let _client = null;
 let _started = false;
+let _startPromise = null;
 
-/**
- * Get or create the CopilotClient singleton.
- * The client manages the Copilot CLI subprocess (JSON-RPC).
- */
 function getClient() {
   if (!_client) {
     _client = new CopilotClient();
@@ -31,22 +28,31 @@ function getClient() {
 }
 
 /**
- * Ensure the CopilotClient is started (idempotent).
+ * Ensure the CopilotClient is started (idempotent, single-flight).
  */
 async function ensureStarted() {
-  const client = getClient();
-  if (!_started) {
-    await client.start();
-    _started = true;
-    console.log('[Copilot SDK] Client started');
+  if (_started && _client) return _client;
+  if (!_startPromise) {
+    const client = getClient();
+    _startPromise = client.start()
+      .then(() => {
+        _started = true;
+        console.log('[Copilot SDK] Client started');
+        return client;
+      })
+      .catch((err) => {
+        _startPromise = null;
+        throw err;
+      });
   }
-  return client;
+  return _startPromise;
 }
 
 /**
  * Stop the CopilotClient gracefully.
  */
 export async function stopCopilot() {
+  _startPromise = null;
   if (_client && _started) {
     try {
       await _client.stop();
@@ -136,28 +142,27 @@ export async function copilotChat(systemPrompt, userMessage, options = {}) {
  * @returns {Promise<Array<{id: string, name: string}>>}
  */
 export async function listCopilotModels() {
-  try {
-    const client = await ensureStarted();
-    const models = await client.listModels();
-    return models.map(m => ({
-      id: m.id || m.name,
-      name: m.name || m.id,
-    }));
-  } catch (err) {
-    console.warn(`[Copilot SDK] listModels failed: ${err.message}`);
-    return [{ id: 'copilot-default', name: 'Copilot Default' }];
-  }
+  const client = await ensureStarted();
+  const models = await client.listModels();
+  return models.map(m => ({
+    id: m.id || m.name,
+    name: m.name || m.id,
+  }));
 }
 
 /**
- * Check if the Copilot SDK can connect.
+ * Check if the Copilot SDK can connect (with 5s timeout).
  * @returns {Promise<boolean>}
  */
 export async function isCopilotAvailable() {
   try {
-    const client = await ensureStarted();
-    const result = await client.ping();
-    return !!result;
+    const check = (async () => {
+      const client = await ensureStarted();
+      const result = await client.ping();
+      return !!result;
+    })();
+    const timeout = new Promise((resolve) => setTimeout(() => resolve(false), 5000));
+    return await Promise.race([check, timeout]);
   } catch (err) {
     console.warn(`[Copilot SDK] Availability check failed: ${err.message}`);
     return false;

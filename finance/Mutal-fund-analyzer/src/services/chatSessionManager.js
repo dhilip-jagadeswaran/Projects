@@ -23,7 +23,8 @@ function getSessionKey(id, namespace = 'global') {
 /** Get all session metadata (index) */
 export function getAllSessions(namespace = 'global') {
   try {
-    return JSON.parse(localStorage.getItem(getIndexKey(namespace)) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(getIndexKey(namespace)) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
@@ -31,12 +32,18 @@ export function getAllSessions(namespace = 'global') {
 
 /** Save index back to localStorage */
 function saveIndex(index, namespace = 'global') {
-  localStorage.setItem(getIndexKey(namespace), JSON.stringify(index));
+  try {
+    localStorage.setItem(getIndexKey(namespace), JSON.stringify(index));
+  } catch {
+    // Ignore storage quota/privacy-mode errors
+  }
 }
+
+let _sessionSeq = 0;
 
 /** Create a new session, returns its id */
 export function createSession(title = '', namespace = 'global') {
-  const id = `sess_${Date.now()}`;
+  const id = `sess_${Date.now()}_${_sessionSeq++}`;
   const session = {
     id,
     title: title || `Chat ${new Date().toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })}`,
@@ -46,14 +53,19 @@ export function createSession(title = '', namespace = 'global') {
   const index = getAllSessions(namespace);
   index.unshift(session); // newest first
   saveIndex(index, namespace);
-  localStorage.setItem(getSessionKey(id, namespace), JSON.stringify([]));
+  try {
+    localStorage.setItem(getSessionKey(id, namespace), JSON.stringify([]));
+  } catch {
+    // Ignore storage quota/privacy-mode errors
+  }
   return id;
 }
 
 /** Load messages for a session */
 export function loadSession(id, namespace = 'global') {
   try {
-    return JSON.parse(localStorage.getItem(getSessionKey(id, namespace)) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(getSessionKey(id, namespace)) || '[]');
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
@@ -61,7 +73,11 @@ export function loadSession(id, namespace = 'global') {
 
 /** Save messages for a session, update title on first user message */
 export function saveSession(id, messages, namespace = 'global') {
-  localStorage.setItem(getSessionKey(id, namespace), JSON.stringify(messages));
+  try {
+    localStorage.setItem(getSessionKey(id, namespace), JSON.stringify(messages));
+  } catch {
+    // Ignore storage quota/privacy-mode errors
+  }
   // Update messageCount and auto-title from first user message
   const index = getAllSessions(namespace);
   const meta = index.find(s => s.id === id);

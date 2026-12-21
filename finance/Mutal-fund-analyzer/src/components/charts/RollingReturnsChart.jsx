@@ -35,11 +35,10 @@ function computeRollingReturns(navData, windowDays) {
     const startPoint = sorted[startIdx];
     const actualDays = (endPoint.ts - startPoint.ts) / (24 * 60 * 60 * 1000);
 
-    if (actualDays < windowDays * 0.9) continue;
+    if (actualDays < windowDays * 0.97 || startPoint.nav <= 0) continue;
 
-    const absoluteReturn = ((endPoint.nav - startPoint.nav) / startPoint.nav) * 100;
-
-    if (windowDays <= 365) {
+    if (windowDays < 365) {
+      const absoluteReturn = ((endPoint.nav - startPoint.nav) / startPoint.nav) * 100;
       results.push({ date: endPoint.date, ts: endPoint.ts, value: parseFloat(absoluteReturn.toFixed(2)) });
     } else {
       const years = actualDays / 365.25;

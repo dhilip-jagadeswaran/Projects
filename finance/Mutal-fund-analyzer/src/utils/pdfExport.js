@@ -59,11 +59,33 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
           return resolved;
         };
 
-        const UNSUPPORTED_COLOR_FN = /(?:oklab|oklch|lab|lch|color-mix|color)\([^)]*(?:\([^)]*\)[^)]*)*\)/gi;
+        const UNSUPPORTED_START = /(?:oklab|oklch|lab|lch|color-mix|color)\(/gi;
         const sanitizeColorValue = (val) => {
           if (!val || typeof val !== 'string') return val;
           if (!/(oklab|oklch|lab|lch|color-mix|color\()/i.test(val)) return val;
-          return val.replace(UNSUPPORTED_COLOR_FN, (match) => toRgba(match));
+          let out = '';
+          let i = 0;
+          UNSUPPORTED_START.lastIndex = 0;
+          while (i < val.length) {
+            UNSUPPORTED_START.lastIndex = i;
+            const m = UNSUPPORTED_START.exec(val);
+            if (!m) {
+              out += val.slice(i);
+              break;
+            }
+            out += val.slice(i, m.index);
+            let depth = 1;
+            let j = m.index + m[0].length;
+            while (j < val.length && depth > 0) {
+              if (val[j] === '(') depth++;
+              else if (val[j] === ')') depth--;
+              j++;
+            }
+            const expr = val.slice(m.index, j);
+            out += depth === 0 ? toRgba(expr) : expr;
+            i = j;
+          }
+          return out;
         };
 
         const COLOR_PROPS = [
@@ -121,6 +143,9 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
 
     const imgWidth = canvas.width;
     const imgHeight = canvas.height;
+    if (!imgWidth || !imgHeight) {
+      throw new Error('Report area has zero dimensions.');
+    }
 
     // A4 dimensions in mm
     const a4Width = 210;
@@ -133,7 +158,7 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
 
     // Scale image to fit page width
     const scaledHeight = (imgHeight / imgWidth) * contentWidth;
-    const totalPages = Math.ceil(scaledHeight / contentMaxHeight);
+    const totalPages = Math.max(1, Math.ceil(scaledHeight / contentMaxHeight));
 
     const pdf = new jsPDF('p', 'mm', 'a4');
 

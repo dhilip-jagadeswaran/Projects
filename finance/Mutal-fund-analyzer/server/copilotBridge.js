@@ -23,8 +23,9 @@ import { SYSTEM_PROMPT, buildAIModeInstruction, buildUserMessage } from './aiPro
 
 const HOST = '127.0.0.1';
 const PORT = parseInt(process.env.COPILOT_BRIDGE_PORT || '3010', 10);
-const GENERATED_TOKEN = !process.env.COPILOT_BRIDGE_TOKEN;
-const BRIDGE_TOKEN = (process.env.COPILOT_BRIDGE_TOKEN || crypto.randomBytes(24).toString('hex')).trim();
+const ENV_TOKEN = (process.env.COPILOT_BRIDGE_TOKEN || '').trim();
+const GENERATED_TOKEN = !ENV_TOKEN;
+const BRIDGE_TOKEN = ENV_TOKEN || crypto.randomBytes(24).toString('hex');
 
 const EXTRA_ORIGINS = (process.env.COPILOT_BRIDGE_ORIGINS || '')
   .split(',')
@@ -47,7 +48,7 @@ function isOriginAllowed(origin) {
 }
 
 function tokensMatch(provided, expected) {
-  if (typeof provided !== 'string' || !provided) return false;
+  if (typeof provided !== 'string' || !provided.trim() || !expected) return false;
   const a = Buffer.from(provided.trim(), 'utf8');
   const b = Buffer.from(expected, 'utf8');
   if (a.length !== b.length) return false;
@@ -57,6 +58,12 @@ function tokensMatch(provided, expected) {
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '512kb' }));
+app.use((err, _req, res, next) => {
+  if (err && (err.type === 'entity.parse.failed' || err.type === 'entity.too.large' || err instanceof SyntaxError)) {
+    return res.status(err.status || 400).json({ success: false, error: 'Invalid or oversized JSON payload.' });
+  }
+  return next(err);
+});
 
 // CORS + Chrome Private Network Access (allows HTTPS Render -> http://127.0.0.1:3010)
 app.use((req, res, next) => {
@@ -93,7 +100,20 @@ function allowRequest(ip) {
     rateBuckets.set(ip, bucket);
   }
   bucket.count++;
+  if (rateBuckets.size > 500) {
+    for (const [k, v] of rateBuckets.entries()) {
+      if (now - v.start > 120_000) rateBuckets.delete(k);
+    }
+  }
   return bucket.count <= 20;
+}
+
+function rateLimitMiddleware(req, res, next) {
+  const ip = req.ip || req.socket.remoteAddress || '127.0.0.1';
+  if (!allowRequest(ip)) {
+    return res.status(429).json({ success: false, error: 'Bridge rate limit reached. Try again in a minute.' });
+  }
+  return next();
 }
 
 function requireToken(req, res, next) {
@@ -117,7 +137,7 @@ app.get('/health', (_req, res) => {
 });
 
 // Authenticated model discovery + CLI readiness test
-app.get('/api/copilot/models', requireToken, async (_req, res) => {
+app.get('/api/copilot/models', rateLimitMiddleware, requireToken, async (_req, res) => {
   const startedAt = Date.now();
   try {
     const available = await isCopilotAvailable();

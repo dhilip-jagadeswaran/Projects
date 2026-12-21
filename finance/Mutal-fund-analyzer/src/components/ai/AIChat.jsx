@@ -165,7 +165,24 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
   const inputRef = useRef(null);
   const isDragging = useRef(false);
   const abortRef = useRef(null);
-  const sessionNamespace = useMemo(() => pageId || pageName || 'global', [pageId, pageName]);
+  const sendingRef = useRef(false);
+  const activeSessionRef = useRef(activeSessionId);
+  useEffect(() => {
+    activeSessionRef.current = activeSessionId;
+  }, [activeSessionId]);
+  const sessionNamespace = useMemo(
+    () => `${pageId || pageName || 'global'}:${location.pathname}`,
+    [pageId, pageName, location.pathname]
+  );
+
+  useEffect(() => {
+    abortRef.current?.abort();
+    setChatReady(false);
+  }, [sessionNamespace]);
+
+  useEffect(() => () => {
+    abortRef.current?.abort();
+  }, []);
 
   const availableModels = useMemo(() => {
     const models = activeProvider?.models || [];
@@ -222,6 +239,7 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
 
   // ── Session actions ───────────────────────────────────────────────────────
   const switchSession = (id) => {
+    abortRef.current?.abort();
     setActiveSessionId(id);
     setMessages(loadSession(id, sessionNamespace));
     setShowSessions(false);
@@ -229,6 +247,7 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
   };
 
   const newSession = () => {
+    abortRef.current?.abort();
     const id = createSession('', sessionNamespace);
     setActiveSessionId(id);
     setMessages(createInitialMessages(initialMessage));
@@ -290,11 +309,13 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
 
   // ── Messaging ─────────────────────────────────────────────────────────────
   const sendMessage = useCallback(async (text) => {
-    if (!text.trim() || loading) return;
+    if (!text.trim() || sendingRef.current || loading) return;
     if (!isConnected) {
       setError('Connect an AI provider first to send messages.');
       return;
     }
+    sendingRef.current = true;
+    const originSessionId = activeSessionRef.current;
     const userMsg = { role: 'user', text: text.trim(), time: new Date() };
     setMessages(prev => [...prev, userMsg]);
     setInput('');
@@ -317,16 +338,21 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
          pageId,
          pageName,
        });
-       setMessages(prev => [...prev, { role: 'model', text: reply, time: new Date() }]);
+       if (!controller.signal.aborted && activeSessionRef.current === originSessionId) {
+         setMessages(prev => [...prev, { role: 'model', text: reply, time: new Date() }]);
+       }
     } catch (err) {
       if (err.name === 'AbortError') {
-        // User clicked stop — don't show error
-      } else {
+        // User clicked stop or switched session — don't show error
+      } else if (!controller.signal.aborted) {
         setError(err.message || 'Failed to get AI response');
       }
     } finally {
-      abortRef.current = null;
-      setLoading(false);
+      if (abortRef.current === controller) {
+        abortRef.current = null;
+        sendingRef.current = false;
+        setLoading(false);
+      }
     }
   }, [loading, isConnected, context, messages, selectedModel, activeProvider, activeApiKey, bridgeConfig, selectedMode, pageId, pageName]);
 
@@ -431,8 +457,17 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
     return html.join('\n');
   };
 
+  function escapeHtml(s) {
+    return String(s)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function inlineFmt(s) {
-    return s
+    return escapeHtml(s)
       .replace(/\*\*(.*?)\*\*/g, '<strong class="text-text-highlight">$1</strong>')
       .replace(/\*(.*?)\*/g, '<em>$1</em>')
       .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-bg-primary text-accent-amber text-[0.7rem]">$1</code>');
@@ -748,7 +783,7 @@ function AIChat({ context = '', suggestions = [], pageName = '', autoOpen = fals
                   </div>
                 )}
 
-                {messages.length === 0 && (
+                {messages.length <= 1 && !loading && (
                   <div className={`text-center ${mode === 'full' ? 'py-16' : 'py-6'}`}>
                     <Sparkles className={`text-accent-amber/30 mx-auto mb-3 ${mode === 'full' ? 'w-14 h-14' : 'w-10 h-10'}`} />
                     <p className={`text-text-secondary mb-1 ${mode === 'full' ? 'text-lg' : 'text-sm'}`}>Hi! I'm your fund analysis assistant.</p>

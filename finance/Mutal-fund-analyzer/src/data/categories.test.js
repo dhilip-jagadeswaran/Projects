@@ -2,8 +2,8 @@ import { describe, it, expect } from 'vitest';
 import { CATEGORIES, CATEGORY_COLORS, classifyScheme, getCategoryColor } from './categories';
 
 describe('CATEGORIES', () => {
-  it('has 6 top-level categories', () => {
-    expect(CATEGORIES).toHaveLength(6);
+  it('has 7 top-level categories', () => {
+    expect(CATEGORIES).toHaveLength(7);
   });
 
   it('each category has required fields', () => {

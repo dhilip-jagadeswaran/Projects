@@ -29,8 +29,8 @@ function compute1YReturn(navData) {
 }
 
 const RANK_METRICS = [
-  { key: '1Y', label: '1Y Return', unit: '%', higherBetter: true },
-  { key: '3Y', label: '3Y CAGR', unit: '%', higherBetter: true },
+  { key: 'return1Y', label: '1Y Return', unit: '%', higherBetter: true },
+  { key: 'return3Y', label: '3Y CAGR', unit: '%', higherBetter: true },
   { key: 'sharpe', label: 'Sharpe Ratio', unit: '', higherBetter: true },
   { key: 'sortino', label: 'Sortino Ratio', unit: '', higherBetter: true },
 ];
@@ -53,8 +53,9 @@ function PeerRanking({ schemeCode, metrics, schemeName: _schemeName, schemeCateg
   const [error, setError] = useState(null);
   const [expanded, setExpanded] = useState(false);
 
-  // Extract the category search term from scheme_category
-  const categoryTerm = schemeCategory || '';
+  // Extract the sub-category search term from scheme_category (e.g. "Equity Scheme - Large Cap Fund" -> "Large Cap Fund")
+  const rawCat = String(schemeCategory || '').trim();
+  const categoryTerm = rawCat.includes(' - ') ? rawCat.split(' - ').pop().trim() : rawCat;
 
   useEffect(() => {
     if (!categoryTerm || !metrics) return;
