@@ -24,11 +24,11 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
   element.classList.add('pdf-export-mode');
 
   try {
-    // Capture the element at 2x for crisp text
+    // Capture the element at 1.5x for crisp text without huge file sizes
     const canvas = await html2canvas(element, {
-      scale: 2,
+      scale: 1.5,
       useCORS: true,
-      allowTaint: true,
+      allowTaint: false,
       backgroundColor: '#0a0a10',
       logging: false,
       windowWidth: element.scrollWidth,
@@ -126,8 +126,10 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
                 if (safeAttr !== attrVal) el.setAttribute(attr, safeAttr);
               }
             });
-            // Kill transforms from framer-motion
+            // Kill transforms and backdrop-filter which render poorly in html2canvas
             el.style.setProperty('transform', 'none', 'important');
+            el.style.setProperty('backdrop-filter', 'none', 'important');
+            el.style.setProperty('-webkit-backdrop-filter', 'none', 'important');
           } catch { /* skip */ }
         });
 
@@ -160,13 +162,21 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
     const scaledHeight = (imgHeight / imgWidth) * contentWidth;
     const totalPages = Math.max(1, Math.ceil(scaledHeight / contentMaxHeight));
 
-    const pdf = new jsPDF('p', 'mm', 'a4');
+    const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
 
     for (let page = 0; page < totalPages; page++) {
+      const sourceY = Math.round(page * contentMaxHeight * (imgWidth / contentWidth));
+      const sourceHeight = Math.round(Math.min(contentMaxHeight * (imgWidth / contentWidth), imgHeight - sourceY));
+      if (sourceHeight < 4) continue;
+
       if (page > 0) pdf.addPage();
 
+      // Seamless dark page background (eliminates white A4 borders around dark cards)
+      pdf.setFillColor(10, 10, 16);
+      pdf.rect(0, 0, a4Width, a4Height, 'F');
+
       // ─── Header ───
-      pdf.setFillColor(10, 10, 16); // Dark background
+      pdf.setFillColor(10, 10, 16);
       pdf.rect(0, 0, a4Width, headerHeight + margin, 'F');
 
       // Brand name
@@ -199,21 +209,20 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
         { align: 'right' }
       );
 
-      // ─── Content (sliced image) ───
-      const sourceY = page * contentMaxHeight * (imgWidth / contentWidth);
-      const sourceHeight = Math.min(contentMaxHeight * (imgWidth / contentWidth), imgHeight - sourceY);
+      // ─── Content (sliced image as compressed JPEG) ───
       const destHeight = sourceHeight * (contentWidth / imgWidth);
 
-      // Create a sliced canvas for this page
       const sliceCanvas = document.createElement('canvas');
       sliceCanvas.width = imgWidth;
       sliceCanvas.height = sourceHeight;
       const ctx = sliceCanvas.getContext('2d');
       if (!ctx) throw new Error('Unable to create PDF canvas context');
+      ctx.fillStyle = '#0a0a10';
+      ctx.fillRect(0, 0, imgWidth, sourceHeight);
       ctx.drawImage(canvas, 0, sourceY, imgWidth, sourceHeight, 0, 0, imgWidth, sourceHeight);
 
-      const sliceData = sliceCanvas.toDataURL('image/png');
-      pdf.addImage(sliceData, 'PNG', margin, margin + headerHeight, contentWidth, destHeight);
+      const sliceData = sliceCanvas.toDataURL('image/jpeg', 0.86);
+      pdf.addImage(sliceData, 'JPEG', margin, margin + headerHeight, contentWidth, destHeight, undefined, 'FAST');
 
       // ─── Footer ───
       const footerY = a4Height - margin - footerHeight;
@@ -231,7 +240,8 @@ export async function exportToPDF(element, { title = 'FundLens Report', subtitle
       pdf.text(`Page ${page + 1} of ${totalPages}`, a4Width - margin, footerY + 6, { align: 'right' });
     }
 
-    pdf.save(filename);
+    const safeFilename = String(filename || 'fundlens-report.pdf').replace(/[^a-zA-Z0-9._-]/g, '_');
+    pdf.save(safeFilename);
   } finally {
     element.classList.remove('pdf-export-mode');
   }
