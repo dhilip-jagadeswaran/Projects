@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: fundlens-mutual-fund-analyzer
+    name: fundametrix
     runtime: node
     rootDir: finance/Mutal-fund-analyzer
     plan: free
